@@ -52,6 +52,19 @@ export const generateSlug = (name, existingSlugs = []) => {
 };
 
 /**
+ * PERF-005: a unique slug without loading every existing slug. The slug already ends in 10-12 random characters, so a clash is
+ * practically impossible; each candidate is checked with one indexed lookup (slugExists(slug) -> boolean) and retried a few times.
+ * The unique index on users.slug remains the final guard.
+ */
+export const generateUniqueSlug = async (name, slugExists, attempts = 5) => {
+  for (let i = 0; i < attempts; i++) {
+    const candidate = generateSlug(name, []);
+    if (!(await slugExists(candidate))) return candidate;
+  }
+  return `${generateSlug(name, [])}-${Date.now()}`;
+};
+
+/**
  * Validate slug format
  */
 export const isValidSlug = (slug) => {

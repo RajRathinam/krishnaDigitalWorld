@@ -74,8 +74,8 @@ export const AuthProvider = ({ children }) => {
             const res = await authApi.login({ phone });
             const otp = res?.data?.otp || res?.otp;
             // In development, show OTP in a toast to make testing easier
-            if (process.env.NODE_ENV === 'development' && otp) {
-                toast.success?.({ title: 'OTP (dev)', description: `OTP: ${otp}` });
+            if (import.meta.env.DEV && otp) { // TECH-002: Vite has no 'process'
+                toast.success('OTP (dev)', { description: `OTP: ${otp}` });
             }
             return otp;
         }

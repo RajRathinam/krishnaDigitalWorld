@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Gift, Sparkles, ArrowRight, X, Check, Ticket, Star } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { useAuth } from "../../contexts/AuthContext";
 import api from "../../services/api";
@@ -510,7 +510,8 @@ const CouponNotificationPopup = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  useEffect(() => { if (user) fetchUnnotifiedCoupons(); }, [user]);
+  // coupons belong to customer accounts only; the endpoint refuses admin and subadmin users
+  useEffect(() => { if (["customer", "admin", "subadmin"].includes(user?.role)) fetchUnnotifiedCoupons(); }, [user]); // store roles: admin/subadmin shop too
 
   const fetchUnnotifiedCoupons = async () => {
     try {
@@ -549,7 +550,10 @@ const CouponNotificationPopup = () => {
         onPointerDownOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
       >
-        <VisuallyHidden><DialogTitle>New Coupons Available</DialogTitle></VisuallyHidden>
+        <VisuallyHidden>
+          <DialogTitle>New Coupons Available</DialogTitle>
+          <DialogDescription>You have new coupons in your account.</DialogDescription>
+        </VisuallyHidden>
 
 
         <CouponCelebrationContent

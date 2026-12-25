@@ -139,36 +139,6 @@ export const AddBrand = () => {
         setIsDialogOpen(true);
     };
 
-    const handleDelete = async (id) => {
-        if (!confirm("Are you sure you want to delete this brand?")) return;
-        try {
-            await api.delete(`/brands/${id}`);
-            toast({ title: "Success", description: "Brand deleted successfully" });
-            fetchBrands();
-        } catch (err) {
-            toast({ 
-                title: "Error", 
-                description: "Failed to delete brand", 
-                variant: "destructive" 
-            });
-        }
-    };
-
-    const handleUpdateStatus = async (id, currentStatus) => {
-        try {
-            await api.put(`/brands/${id}`, { isActive: !currentStatus });
-            toast({ title: "Success", description: "Brand status updated" });
-            fetchBrands();
-        } catch (err) {
-            console.error("Failed to update brand status", err);
-            toast({
-                title: "Error",
-                description: err.response?.data?.message || "Failed to update status",
-                variant: "destructive"
-            });
-        }
-    };
-
     const formatDate = (dateStr) => {
         if (!dateStr) return "N/A";
         try {
@@ -186,13 +156,13 @@ export const AddBrand = () => {
     return (
         <div className="space-y-6 animate-in fade-in duration-500">
             <Card>
-                <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 pb-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-4 w-full justify-between">
+                <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center gap-4 w-full justify-between">
                         <div>
                             <CardTitle>Brand Management</CardTitle>
                             <CardDescription>Add and manage product brands</CardDescription>
                         </div>
-                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                        <div className="flex items-center gap-2 w-full lg:w-auto">
                             <Input
                                 placeholder="Search brands..."
                                 value={searchTerm}
@@ -207,7 +177,7 @@ export const AddBrand = () => {
                 </CardHeader>
                 <CardContent>
                     <div className="rounded-md border">
-                        <Table>
+                        <Table className="min-w-[720px]">
                             <TableHeader>
                                 <TableRow>
                                     <TableHead className="w-[80px]">Logo</TableHead>

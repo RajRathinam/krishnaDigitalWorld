@@ -1,0 +1,22 @@
+# SEC-021: never commit secrets, customer uploads or server/debug logs.
+# (Each app folder also has its own .gitignore; these rules cover the whole repo.)
+
+# Environment files (keep only examples)
+.env
+.env.*
+!.env.example
+
+# User-uploaded content (customer photos, product/brand images) - lives on the server / object storage, not in git
+backend/uploads/*
+!backend/uploads/festival/
+
+# Logs and one-off debug output
+*.log
+backend/*_log.txt
+backend/debug_*.txt
+backend/v2_output.txt
+backend/keys.txt
+
+# Dependencies / OS
+node_modules/
+.DS_Store

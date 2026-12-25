@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, useWindowDimensions, Share, Alert, FlatList } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -349,7 +350,7 @@ export default function ProductDetailScreen() {
       <SafeAreaView className="flex-1 bg-[#FAF9F6] justify-center items-center">
         <Package size={64} color="#D1D5DB" />
         <Text className="text-lg font-bold text-gray-900 mt-4 font-heading">Product Not Found</Text>
-        <TouchableOpacity className="mt-6 bg-[#FFC107] px-6 py-3 rounded-lg" onPress={() => router.back()}>
+        <TouchableOpacity className="mt-6 bg-[#FFC107] px-6 py-3 rounded-lg" onPress={() => goBack('/(tabs)')}>
           <Text className="font-bold text-gray-900 font-body">Go Back</Text>
         </TouchableOpacity>
       </SafeAreaView>

@@ -1,6 +1,9 @@
 import { DataTypes } from 'sequelize';
 import sequelize from '../config/database.js';
-import { generateSlug } from '../utils/slugGenerator.js';
+import { generateUniqueSlug } from '../utils/slugGenerator.js';
+
+// DB-001: models whose rows reference users.id and must survive account removal
+export const USER_RECORD_MODELS = ['Order', 'Review', 'UserCoupon', 'OfflineGiftClaim'];
 
 const User = sequelize.define('User', {
   id: {
@@ -183,7 +186,13 @@ const User = sequelize.define('User', {
     type: DataTypes.STRING(255),
     allowNull: true,
     field: 'expo_push_token',
-    comment: 'Push notification token for mobile app'
+    comment: 'Old Expo push token (Expo push service, no longer used for sending)'
+  },
+  fcmToken: {
+    type: DataTypes.STRING(512),
+    allowNull: true,
+    field: 'fcm_token',
+    comment: 'Firebase Cloud Messaging device token for mobile push'
   },
   otpLastResetDate: {
     type: DataTypes.DATEONLY,
@@ -204,14 +213,26 @@ const User = sequelize.define('User', {
   timestamps: true,
   underscored: true,
   hooks: {
+    // DB-001: never hard-delete a user that still owns financial / customer records.
+    // Use services/userAnonymizer.js (removeOrAnonymizeUser) instead.
+    beforeDestroy: async (user, options = {}) => {
+      for (const name of USER_RECORD_MODELS) {
+        const model = sequelize.models[name];
+        if (!model) continue;
+        const n = await model.count({ where: { userId: user.id }, transaction: options.transaction });
+        if (n > 0) {
+          const err = new Error(`User ${user.id} still has ${n} ${name} record(s); anonymise the user instead of deleting`);
+          err.name = 'UserHasRecordsError';
+          err.code = 'USER_HAS_RECORDS';
+          throw err;
+        }
+      }
+    },
     beforeCreate: async (user) => {
       // Generate slug if not provided
       if (!user.slug) {
-        const allSlugs = await User.findAll({
-          attributes: ['slug'],
-          raw: true
-        }).then(users => users.map(user => user.slug));
-        user.slug = generateSlug(user.name, allSlugs);
+        // PERF-005: one indexed lookup per candidate instead of loading every slug in the table
+        user.slug = await generateUniqueSlug(user.name, async (s) => (await User.count({ where: { slug: s } })) > 0);
       }
 
       // Generate customer code for customers
@@ -268,5 +289,14 @@ const User = sequelize.define('User', {
     }
   }
 });
+
+// Device push tokens are server-side only: never sent back in API responses
+const baseToJSON = User.prototype.toJSON;
+User.prototype.toJSON = function toJSON() {
+  const values = baseToJSON.call(this);
+  delete values.fcmToken;
+  delete values.expoPushToken;
+  return values;
+};
 
 export default User;

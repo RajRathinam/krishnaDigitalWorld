@@ -20,43 +20,7 @@ const ScratchToReveal = ({ width, height, minScratchPercentage = 50, onComplete,
             ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
     }, [gradientColors]);
-    useEffect(() => {
-        const handleDocumentMouseMove = (event) => {
-            if (!isScratching)
-                return;
-            scratch(event.clientX, event.clientY);
-        };
-        const handleDocumentTouchMove = (event) => {
-            if (!isScratching)
-                return;
-            const touch = event.touches[0];
-            scratch(touch.clientX, touch.clientY);
-        };
-        const handleDocumentMouseUp = () => {
-            setIsScratching(false);
-            checkCompletion();
-        };
-        const handleDocumentTouchEnd = () => {
-            setIsScratching(false);
-            checkCompletion();
-        };
-        document.addEventListener("mousedown", handleDocumentMouseMove);
-        document.addEventListener("mousemove", handleDocumentMouseMove);
-        document.addEventListener("touchstart", handleDocumentTouchMove);
-        document.addEventListener("touchmove", handleDocumentTouchMove);
-        document.addEventListener("mouseup", handleDocumentMouseUp);
-        document.addEventListener("touchend", handleDocumentTouchEnd);
-        document.addEventListener("touchcancel", handleDocumentTouchEnd);
-        return () => {
-            document.removeEventListener("mousedown", handleDocumentMouseMove);
-            document.removeEventListener("mousemove", handleDocumentMouseMove);
-            document.removeEventListener("touchstart", handleDocumentTouchMove);
-            document.removeEventListener("touchmove", handleDocumentTouchMove);
-            document.removeEventListener("mouseup", handleDocumentMouseUp);
-            document.removeEventListener("touchend", handleDocumentTouchEnd);
-            document.removeEventListener("touchcancel", handleDocumentTouchEnd);
-        };
-    }, [isScratching]);
+    // TECH-002: the helpers are declared before the effect that calls them (react-hooks/immutability)
     const handleMouseDown = () => setIsScratching(true);
     const handleTouchStart = () => setIsScratching(true);
     const scratch = (clientX, clientY) => {
@@ -105,6 +69,43 @@ const ScratchToReveal = ({ width, height, minScratchPercentage = 50, onComplete,
             }
         }
     };
+    useEffect(() => {
+        const handleDocumentMouseMove = (event) => {
+            if (!isScratching)
+                return;
+            scratch(event.clientX, event.clientY);
+        };
+        const handleDocumentTouchMove = (event) => {
+            if (!isScratching)
+                return;
+            const touch = event.touches[0];
+            scratch(touch.clientX, touch.clientY);
+        };
+        const handleDocumentMouseUp = () => {
+            setIsScratching(false);
+            checkCompletion();
+        };
+        const handleDocumentTouchEnd = () => {
+            setIsScratching(false);
+            checkCompletion();
+        };
+        document.addEventListener("mousedown", handleDocumentMouseMove);
+        document.addEventListener("mousemove", handleDocumentMouseMove);
+        document.addEventListener("touchstart", handleDocumentTouchMove);
+        document.addEventListener("touchmove", handleDocumentTouchMove);
+        document.addEventListener("mouseup", handleDocumentMouseUp);
+        document.addEventListener("touchend", handleDocumentTouchEnd);
+        document.addEventListener("touchcancel", handleDocumentTouchEnd);
+        return () => {
+            document.removeEventListener("mousedown", handleDocumentMouseMove);
+            document.removeEventListener("mousemove", handleDocumentMouseMove);
+            document.removeEventListener("touchstart", handleDocumentTouchMove);
+            document.removeEventListener("touchmove", handleDocumentTouchMove);
+            document.removeEventListener("mouseup", handleDocumentMouseUp);
+            document.removeEventListener("touchend", handleDocumentTouchEnd);
+            document.removeEventListener("touchcancel", handleDocumentTouchEnd);
+        };
+    }, [isScratching]);
     return (<motion.div className={cn("relative select-none", className)} style={{
             width,
             height,

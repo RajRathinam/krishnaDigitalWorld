@@ -1,7 +1,9 @@
-import { User, Order, Review, Cart } from '../models/index.js';
+import { User, Order, Review, Cart, Product } from '../models/index.js';
 import { sanitizeUserForPublic } from '../utils/helpers.js';
-import { deleteImages } from '../middleware/upload.js';
-import { Expo } from 'expo-server-sdk';
+import { isLikelyFcmToken } from '../services/notificationService.js';
+import { getPagination } from '../utils/pagination.js';
+import { pickProfileFields } from '../utils/profileFields.js';
+import { removeStoredFiles } from '../utils/fileCleanup.js';
 
 /**
  * @desc    Get public user profile by slug
@@ -12,9 +14,14 @@ export const getPublicProfile = async (req, res) => {
   try {
     const { slug } = req.params;
     
+    // SEC-018: public and unauthenticated, so only customer accounts can be found (staff accounts answer 404, like an unknown
+    // slug), and only harmless fields come back - no id, role, verification flag or order/review counts.
+    if (typeof slug !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(slug)) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
     const user = await User.findOne({
-      where: { slug, isActive: true },
-      attributes: ['id', 'name', 'slug', 'role', 'isVerified', 'created_at']
+      where: { slug, isActive: true, role: 'customer' },
+      attributes: ['name', 'slug', 'created_at']
     });
     
     if (!user) {
@@ -24,14 +31,9 @@ export const getPublicProfile = async (req, res) => {
       });
     }
     
-    // Get additional public stats
-    const orderCount = await Order.count({ where: { userId: user.id } });
-    const reviewCount = await Review.count({ where: { userId: user.id } });
-    
     const publicProfile = {
-      ...user.toJSON(),
-      totalOrders: orderCount,
-      totalReviews: reviewCount,
+      name: user.name,
+      slug: user.slug,
       memberSince: user.createdAt
     };
     
@@ -60,9 +62,9 @@ export const getUserProfile = async (req, res) => {
         {
           model: Order,
           as: 'orders',
-          attributes: ['id', 'orderNumber', 'totalPrice', 'orderStatus', 'createdAt'],
+          attributes: ['id', 'orderNumber', 'totalPrice', 'orderStatus', 'created_at'],
           limit: 5,
-          order: [['createdAt', 'DESC']]
+          order: [['created_at', 'DESC']]
         }
       ]
     });
@@ -103,23 +105,23 @@ export const updateProfile = async (req, res) => {
       });
     }
     
-    // Don't allow role or phone changes
-    const { role, phone, ...updateData } = req.body;
+    // SEC-014: allow-list (name, email, dateOfBirth, address) - role, phone, isVerified, giftReceived, otp counters, ... are ignored
+    const updateData = pickProfileFields(req.body);
     
     // Check for uploaded profile image
+    let oldImage = null;
     if (req.uploadedFiles && req.uploadedFiles.length > 0) {
-      const oldImage = user.profileImage;
+      oldImage = user.profileImage;
       updateData.profileImage = req.uploadedFiles[0].url;
-      
-      // Delete old image if it exists
-      if (oldImage && oldImage.startsWith('/uploads/')) {
-        const publicId = oldImage.replace('/uploads/', '');
-        await deleteImages([publicId]);
-      }
     }
     
     // Update user
     await user.update(updateData);
+
+    // The old image is deleted only after the update succeeded (FILE-003 pattern)
+    if (oldImage && oldImage.startsWith('/uploads/')) {
+      await removeStoredFiles([oldImage], { keep: [updateData.profileImage] });
+    }
     
     // Get updated user
     const updatedUser = await User.findByPk(req.user.id);
@@ -250,14 +252,13 @@ export const getUserCart = async (req, res) => {
  */
 export const getUserOrders = async (req, res) => {
   try {
-    const { page = 1, limit = 10 } = req.query;
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getPagination(req.query, { defaultLimit: 10 }); // PERF-001: capped page size
     
     const orders = await Order.findAndCountAll({
       where: { userId: req.user.id },
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['createdAt', 'DESC']]
+      order: [['created_at', 'DESC']]
     });
     
     res.status(200).json({
@@ -288,14 +289,13 @@ export const getUserOrders = async (req, res) => {
  */
 export const getUserReviews = async (req, res) => {
   try {
-    const { page = 1, limit = 10 } = req.query;
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getPagination(req.query, { defaultLimit: 10 }); // PERF-001: capped page size
     
     const reviews = await Review.findAndCountAll({
       where: { userId: req.user.id },
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['createdAt', 'DESC']],
+      order: [['created_at', 'DESC']],
       include: [
         {
           model: User,
@@ -332,18 +332,18 @@ export const getUserReviews = async (req, res) => {
 };
 
 /**
- * @desc    Save user's Expo Push Token
+ * @desc    Save the user's FCM device push token (body: { fcmToken }; { pushToken } is still accepted)
  * @route   POST /api/users/push-token
  * @access  Private (Customer)
  */
 export const savePushToken = async (req, res) => {
   try {
-    const { pushToken } = req.body;
-    
-    if (!pushToken || !Expo.isExpoPushToken(pushToken)) {
+    const pushToken = req.body?.fcmToken ?? req.body?.pushToken;
+
+    if (!isLikelyFcmToken(pushToken)) {
       return res.status(400).json({
         success: false,
-        message: 'A valid Expo push token is required'
+        message: 'A valid FCM device token is required'
       });
     }
     
@@ -356,7 +356,9 @@ export const savePushToken = async (req, res) => {
       });
     }
     
-    await user.update({ expoPushToken: pushToken });
+    // one device token per user: the same phone used by another account is taken away from that account first
+    await User.update({ fcmToken: null }, { where: { fcmToken: pushToken } });
+    await user.update({ fcmToken: pushToken });
     
     res.status(200).json({
       success: true,

@@ -185,11 +185,11 @@ export const CustomerDetails = () => {
 
       {/* ── Page header ── */}
       <div className="flex items-center justify-between flex-wrap gap-4">
-        <div className="flex items-center gap-4">
-          <Button variant="outline" size="icon" onClick={() => navigate("/analytics")}>
+        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+          <Button variant="outline" size="icon" className="shrink-0" onClick={() => navigate("/analytics")}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <div className="w-16 h-16 rounded-full overflow-hidden bg-muted border-2 border-border flex items-center justify-center flex-shrink-0 mr-2">
+          <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-full overflow-hidden bg-muted border-2 border-border flex items-center justify-center flex-shrink-0 sm:mr-2">
             {customer.profileImage ? (
               <img 
                 src={getImageUrl(customer.profileImage)} 
@@ -200,8 +200,8 @@ export const CustomerDetails = () => {
               <User className="h-8 w-8 text-muted-foreground" />
             )}
           </div>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">{customer.name}</h1>
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-3xl font-bold tracking-tight break-words">{customer.name}</h1>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
               <span className="text-sm text-muted-foreground flex items-center gap-1">
                 <Hash className="h-3 w-3" /> {customer.customerCode}
@@ -231,18 +231,18 @@ export const CustomerDetails = () => {
       </div>
 
       {/* ── Stats Cards — 4 cols ── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
 
         {/* Total Orders */}
         <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0">
+          <CardContent className="p-3 sm:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0">
                 <ShoppingBag className="h-5 w-5 text-blue-600" />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Total Orders</p>
-                <p className="text-2xl font-bold">{customer.stats.orderCount}</p>
+                <p className="text-xl sm:text-2xl font-bold">{customer.stats.orderCount}</p>
               </div>
             </div>
           </CardContent>
@@ -250,14 +250,14 @@ export const CustomerDetails = () => {
 
         {/* Total Spent — non-cancelled only */}
         <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-green-100 flex items-center justify-center flex-shrink-0">
+          <CardContent className="p-3 sm:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-lg bg-green-100 flex items-center justify-center flex-shrink-0">
                 <CreditCard className="h-5 w-5 text-green-600" />
               </div>
               <div className="min-w-0">
                 <p className="text-xs text-muted-foreground">Total Spent</p>
-                <p className="text-xl font-bold leading-tight">{fmt(customer.stats.totalSpent)}</p>
+                <p className="text-lg sm:text-xl font-bold leading-tight break-words">{fmt(customer.stats.totalSpent)}</p>
                 <p className="text-[11px] text-muted-foreground">paid & non-cancelled</p>
               </div>
             </div>
@@ -266,14 +266,14 @@ export const CustomerDetails = () => {
 
         {/* Cancelled Orders */}
         <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-red-100 flex items-center justify-center flex-shrink-0">
+          <CardContent className="p-3 sm:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-lg bg-red-100 flex items-center justify-center flex-shrink-0">
                 <XCircle className="h-5 w-5 text-red-500" />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Cancelled Orders</p>
-                <p className="text-2xl font-bold">{customer.stats.cancelledCount}</p>
+                <p className="text-xl sm:text-2xl font-bold">{customer.stats.cancelledCount}</p>
                 {customer.stats.cancelledCount > 0 && (
                   <p className="text-[11px] text-red-500 font-medium">
                     {fmt(customer.stats.cancelledAmount)}
@@ -286,14 +286,14 @@ export const CustomerDetails = () => {
 
         {/* Member Since */}
         <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-orange-100 flex items-center justify-center flex-shrink-0">
+          <CardContent className="p-3 sm:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-lg bg-orange-100 flex items-center justify-center flex-shrink-0">
                 <CalendarDays className="h-5 w-5 text-orange-600" />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Member Since</p>
-                <p className="text-2xl font-bold">{new Date(customer.createdAt).getFullYear()}</p>
+                <p className="text-xl sm:text-2xl font-bold">{new Date(customer.createdAt).getFullYear()}</p>
                 <p className="text-[11px] text-muted-foreground">{fmtDate(customer.createdAt, false)}</p>
               </div>
             </div>
@@ -303,10 +303,10 @@ export const CustomerDetails = () => {
 
       {/* ── Tabs ── */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-3">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="orders">Orders ({customer.orders.length})</TabsTrigger>
-          <TabsTrigger value="addresses">
+        <TabsList className="grid w-full grid-cols-3 h-auto">
+          <TabsTrigger value="overview" className="text-xs sm:text-sm px-1 sm:px-3">Overview</TabsTrigger>
+          <TabsTrigger value="orders" className="text-xs sm:text-sm px-1 sm:px-3">Orders ({customer.orders.length})</TabsTrigger>
+          <TabsTrigger value="addresses" className="text-xs sm:text-sm px-1 sm:px-3">
             Addresses ({0 + (customer.additionalAddresses?.length || 0)})
           </TabsTrigger>
         </TabsList>
@@ -326,17 +326,17 @@ export const CustomerDetails = () => {
                 <div className="space-y-3">
                   <div className="flex items-center gap-2 text-sm">
                     <Mail className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <span className="font-medium text-foreground min-w-[80px]">Email</span>
-                    <span className="text-muted-foreground truncate">{customer.email || "Not provided"}</span>
+                    <span className="font-medium text-foreground min-w-[64px] sm:min-w-[80px] shrink-0">Email</span>
+                    <span className="text-muted-foreground truncate min-w-0">{customer.email || "Not provided"}</span>
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Phone className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <span className="font-medium text-foreground min-w-[80px]">Phone</span>
+                    <span className="font-medium text-foreground min-w-[64px] sm:min-w-[80px] shrink-0">Phone</span>
                     <span className="text-muted-foreground">{customer.phone || "Not provided"}</span>
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Calendar className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <span className="font-medium text-foreground min-w-[80px]">Birthday</span>
+                    <span className="font-medium text-foreground min-w-[64px] sm:min-w-[80px] shrink-0">Birthday</span>
                     <span className="text-muted-foreground">
                       {customer.dateOfBirth
                         ? `${fmtDate(customer.dateOfBirth, false)}${calculateAge() ? ` (${calculateAge()} yrs)` : ""}`
@@ -345,7 +345,7 @@ export const CustomerDetails = () => {
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Tag className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <span className="font-medium text-foreground min-w-[80px]">Role</span>
+                    <span className="font-medium text-foreground min-w-[64px] sm:min-w-[80px] shrink-0">Role</span>
                     <Badge variant="outline" className="capitalize text-xs">{customer.role}</Badge>
                   </div>
                 </div>
@@ -355,12 +355,12 @@ export const CustomerDetails = () => {
                 <div className="space-y-2">
                   <div className="flex items-center gap-2 text-sm">
                     <Clock className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <span className="font-medium text-foreground min-w-[80px]">Joined</span>
+                    <span className="font-medium text-foreground min-w-[64px] sm:min-w-[80px] shrink-0">Joined</span>
                     <span className="text-muted-foreground">{fmtDate(customer.createdAt)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Clock className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <span className="font-medium text-foreground min-w-[80px]">Updated</span>
+                    <span className="font-medium text-foreground min-w-[64px] sm:min-w-[80px] shrink-0">Updated</span>
                     <span className="text-muted-foreground">{fmtDate(customer.updatedAt)}</span>
                   </div>
                 </div>
@@ -435,7 +435,7 @@ export const CustomerDetails = () => {
             <CardContent>
               {customer.orders.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table>
+                  <Table className="min-w-[640px]">
                     <TableHeader>
                       <TableRow className="bg-muted/40">
                         <TableHead className="text-xs font-semibold">Order ID</TableHead>
@@ -501,7 +501,7 @@ export const CustomerDetails = () => {
             <CardContent>
               {customer.orders.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table>
+                  <Table className="min-w-[760px]">
                     <TableHeader>
                       <TableRow className="bg-muted/40">
                         <TableHead className="text-xs font-semibold">Order ID</TableHead>

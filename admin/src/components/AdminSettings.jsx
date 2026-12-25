@@ -87,7 +87,7 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
       sunday: { open: '09:00', close: '18:00' }
     }
   });
-  const [loadingShopInfo, setLoadingShopInfo] = useState(false);
+  const [, setLoadingShopInfo] = useState(false);
   const [savingShopInfo, setSavingShopInfo] = useState(false);
   const [newLocation, setNewLocation] = useState({
     name: '',
@@ -305,11 +305,12 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
           {isAdmin && (
             <TabsTrigger value="subadmins" className="gap-2">
               <Users className="h-4 w-4" />
-              <span className="hidden sm:inline">Subadmins</span>
+              <span>Subadmins</span>
             </TabsTrigger>
           )}
           <TabsTrigger value="shop-info" className="gap-2">
             <Store className="h-4 w-4" />
+            <span className="sm:hidden">Shop Info</span>
             <span className="hidden sm:inline">Shop Information</span>
           </TabsTrigger>
         </TabsList>
@@ -319,9 +320,9 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
           <TabsContent value="subadmins" className="space-y-4">
             <Card>
               <CardHeader>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <CardTitle>Subadmin Management</CardTitle>
+                    <CardTitle className="text-xl sm:text-2xl">Subadmin Management</CardTitle>
                     <CardDescription>Create and manage subadmin accounts</CardDescription>
                   </div>
                   <Button onClick={() => {
@@ -340,7 +341,7 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
                 ) : subadmins.length === 0 ? (
                   <div className="text-center py-8 text-muted-foreground">No subadmins found</div>
                 ) : (
-                  <Table>
+                  <Table className="min-w-[720px]">
                     <TableHeader>
                       <TableRow>
                         <TableHead>Name</TableHead>
@@ -445,7 +446,7 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
               <div className="space-y-4">
                 <h3 className="text-lg font-semibold">Features</h3>
                 <div className="border rounded-lg p-4 space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-4">
                     <div className="space-y-0.5">
                       <Label className="text-base">Enable Online Order Gifts</Label>
                       <p className="text-sm text-muted-foreground">
@@ -469,7 +470,7 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
                     />
                   </div>
 
-                  <div className="flex items-center justify-between pt-4 border-t">
+                  <div className="flex items-center justify-between gap-4 pt-4 border-t">
                     <div className="space-y-0.5">
                       <Label className="text-base">Enable Add to Cart Button</Label>
                       <p className="text-sm text-muted-foreground">
@@ -499,7 +500,7 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
               <div className="space-y-4">
                 <h3 className="text-lg font-semibold">App Update Control</h3>
                 <div className="border rounded-lg p-4 space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-4">
                     <div className="space-y-0.5">
                       <Label className="text-base">Force Update</Label>
                       <p className="text-sm text-muted-foreground">
@@ -705,8 +706,8 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
                 {locationsArray.length > 0 && (
                   <div className="space-y-2">
                     {locationsArray.map((location, index) => (
-                      <div key={location.id || index} className="border rounded-lg p-4 flex items-start justify-between">
-                        <div className="flex-1">
+                      <div key={location.id || index} className="border rounded-lg p-3 sm:p-4 flex items-start justify-between gap-2">
+                        <div className="flex-1 min-w-0 break-words">
                           <h4 className="font-semibold">{location.name || 'Unnamed Location'}</h4>
                           <p className="text-sm text-muted-foreground">{location.address || 'No address provided'}</p>
                           {location.phone && (
@@ -822,7 +823,7 @@ const [activeTab, setActiveTab] = useState(isAdmin ? "subadmins" : "shop-info");
       {/* Save Button for Shop Info */}
 {activeTab === "shop-info" && (
   <div className="flex justify-end">
-    <Button onClick={handleShopInfoSave} disabled={savingShopInfo}>
+    <Button onClick={handleShopInfoSave} disabled={savingShopInfo} className="w-full sm:w-auto">
       <Save className="h-4 w-4 mr-2" />
       {savingShopInfo ? "Saving..." : "Save Shop Information"}
     </Button>

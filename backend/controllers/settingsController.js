@@ -6,6 +6,7 @@
 import { User, ShopInfo, sequelize } from '../models/index.js';
 import { generateSlug } from '../utils/slugGenerator.js';
 import { createOTP } from '../services/otpService.js';
+import { removeOrAnonymizeUser } from '../services/userAnonymizer.js';
 
 /**
  * @desc    Create subadmin (only admin can do this)
@@ -243,9 +244,16 @@ export const deleteSubadmin = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Subadmin not found' });
     }
 
-    await subadmin.destroy(); // ← hard delete instead of soft delete
+    // DB-001: a subadmin who has orders / reviews / coupons is anonymised, not hard-deleted
+    const result = await removeOrAnonymizeUser(subadmin.id);
+    console.info(`[admin-audit] user ${req.user.id} removed subadmin ${subadmin.id} (${result.status})`);
 
-    res.status(200).json({ success: true, message: 'Subadmin deleted successfully' });
+    res.status(200).json({
+      success: true,
+      message: result.status === 'anonymized'
+        ? 'Subadmin removed (account anonymised because it has linked records)'
+        : 'Subadmin deleted successfully'
+    });
   } catch (error) {
     console.error('Delete subadmin error:', error);
     res.status(500).json({ success: false, message: 'Server error while deleting subadmin' });

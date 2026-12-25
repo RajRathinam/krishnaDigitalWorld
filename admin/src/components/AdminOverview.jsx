@@ -17,7 +17,6 @@ export const AdminOverview = () => {
   const [loading,        setLoading       ] = useState(true);
   const [stats,          setStats         ] = useState(null);
   const [todayBirthdays, setTodayBirthdays] = useState([]);
-  const [sendingWishes,  setSendingWishes ] = useState([]);
 
   useEffect(() => { fetchDashboardData(); }, []);
 
@@ -39,34 +38,6 @@ export const AdminOverview = () => {
       toast({ title: "Error", description: error.message || "Failed to load dashboard data", variant: "destructive" });
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleSendBirthdayWish = async (userId) => {
-    try {
-      setSendingWishes((prev) => [...prev, userId]);
-      const response = await api.post(`/birthdays/${userId}/wish`);
-      if (response.data.success) {
-        toast({ title: "Success", description: "Birthday wish sent successfully" });
-        setTodayBirthdays((prev) => prev.map((u) => u.id === userId ? { ...u, giftReceived: true } : u));
-      }
-    } catch (error) {
-      toast({ title: "Error", description: error.message || "Failed to send birthday wish", variant: "destructive" });
-    } finally {
-      setSendingWishes((prev) => prev.filter((id) => id !== userId));
-    }
-  };
-
-  const handleSendAllBirthdayWishes = async () => {
-    try {
-      const response = await api.post("/admin/send-birthday-wishes");
-      if (response.data.success) {
-        toast({ title: "Success", description: `${response.data.data?.count || 0} birthday wishes sent` });
-        const r = await api.get("/birthdays/today");
-        if (r.data.success && r.data.data) setTodayBirthdays(r.data.data);
-      }
-    } catch (error) {
-      toast({ title: "Error", description: error.message || "Failed to send birthday wishes", variant: "destructive" });
     }
   };
 
@@ -123,7 +94,6 @@ export const AdminOverview = () => {
   /* ── Revenue values — backend sends totalRevenue (excl. cancelled) and
         cancelledOrdersRevenue separately. Fall back gracefully if old. ── */
   const totalRevenue       = stats.counts.totalRevenue       || 0;
-  const monthlyRevenue     = stats.counts.monthlyRevenue     || 0;
   const cancelledRevenue   = stats.counts.cancelledRevenue   || 0; // new field from updated backend
   const cancelledCount     = stats.counts.cancelledOrders    || 0; // new field from updated backend
 
@@ -165,20 +135,20 @@ export const AdminOverview = () => {
   ];
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="space-y-6 sm:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
 
       {/* ── Stats Grid ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
         {statCards.map((stat) => (
           <Card key={stat.title}>
-            <CardContent className="p-6">
-              <div className="flex items-center gap-4">
+            <CardContent className="p-4 sm:p-6">
+              <div className="flex items-center gap-3 sm:gap-4">
                 <div className={`w-12 h-12 rounded-lg flex items-center justify-center flex-shrink-0 ${stat.bg} ${stat.color}`}>
                   <stat.icon className="h-6 w-6" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm text-muted-foreground">{stat.title}</p>
-                  <p className="text-2xl font-bold leading-tight">{stat.value}</p>
+                  <p className="text-xl sm:text-2xl font-bold leading-tight break-words">{stat.value}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{stat.sub}</p>
                   {/* Revenue-specific: show "cancelled excluded" hint */}
                   {stat.note && (
@@ -206,12 +176,12 @@ export const AdminOverview = () => {
         </div>
       )}
 
-      <div className="grid lg:grid-cols-3 gap-8">
+      <div className="grid lg:grid-cols-3 gap-6 lg:gap-8">
 
         {/* ── Recent Orders ── */}
         <Card className="lg:col-span-2 shadow-sm">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <div>
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <div className="min-w-0">
               <CardTitle className="text-xl">Recent Orders</CardTitle>
               <p className="text-sm text-muted-foreground">Latest transactions from store</p>
             </div>
@@ -221,7 +191,7 @@ export const AdminOverview = () => {
           </CardHeader>
           <CardContent>
             {stats.recentOrders?.length ? (
-              <div className="rounded-md border overflow-hidden">
+              <div className="rounded-md border overflow-x-auto">
                 <table className="w-full text-sm text-left">
                   <thead className="bg-muted/50 text-muted-foreground font-medium">
                     <tr>
@@ -240,7 +210,7 @@ export const AdminOverview = () => {
                         <tr key={order.id}
                           className={`hover:bg-muted/50 transition-colors cursor-pointer ${isCancelled ? "bg-red-50/40" : ""}`}
                           onClick={() => navigate("/orders")}>
-                          <td className="p-3 font-mono text-xs font-semibold">{order.orderNumber}</td>
+                          <td className="p-3 font-mono text-xs font-semibold whitespace-nowrap">{order.orderNumber}</td>
                           <td className="p-3">
                             <div className="flex flex-col">
                               <span className="font-medium">{order.user?.name || "Guest"}</span>
@@ -314,7 +284,7 @@ export const AdminOverview = () => {
             </CardContent>
           </Card>
 
-          <Card className="flex-1 cursor-pointer hover:shadow-md transition-shadow" onClick={() => window.location.href = "http://localhost:3001/birthdays"}>
+          <Card className="flex-1 cursor-pointer hover:shadow-md transition-shadow" onClick={() => navigate("/birthdays")}>
             <CardHeader className="flex flex-row items-center justify-between pb-2 mb-7">
               <CardTitle className="text-lg flex items-center gap-2">
                 <Gift className="h-5 w-5 text-pink-500" /> Today's Birthdays
@@ -328,13 +298,13 @@ export const AdminOverview = () => {
                 <div className="space-y-3">
                   {todayBirthdays.slice(0, 5).map((user) => (
                     <div key={user.id} className="flex items-center justify-between p-3 bg-muted/30 rounded-lg border">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <div className="h-8 w-8 rounded-full bg-pink-100 flex items-center justify-center text-pink-600 font-bold text-xs flex-shrink-0">
                           {user.name.charAt(0)}
                         </div>
-                        <div>
-                          <p className="text-sm font-medium">{user.name}</p>
-                          <p className="text-[10px] text-muted-foreground">{user.email}</p>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium truncate">{user.name}</p>
+                          <p className="text-[10px] text-muted-foreground truncate">{user.email}</p>
                         </div>
                       </div>
                     </div>
@@ -362,7 +332,7 @@ export const AdminOverview = () => {
         </CardHeader>
         <CardContent>
           {stats.popularProducts?.length ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
               {stats.popularProducts.slice(0, 5).map((product) => {
                 const getImg = (p) => {
                   if (p.images) {
@@ -402,12 +372,12 @@ export const AdminOverview = () => {
                         {product.totalReviews || 0} Reviews
                       </div>
                     </div>
-                    <div className="p-4">
+                    <div className="p-3 sm:p-4">
                       <h4 className="font-semibold text-sm line-clamp-1 mb-1 group-hover:text-primary transition-colors">
                         {product.name}
                       </h4>
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-lg">{fmt(product.price)}</span>
+                        <span className="font-bold text-base sm:text-lg">{fmt(product.price)}</span>
                         <div className="flex items-center text-xs text-amber-500 font-medium">
                           <span className="mr-1">★</span>{(Number(product.rating) || 0).toFixed(1)}
                         </div>

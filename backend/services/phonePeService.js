@@ -264,19 +264,46 @@ export const initiateRefund = async ({
   };
 };
 
-// ── Callback Signature Verification ──────────────────────────────────────────
-export const verifyCallbackSignature = (rawBody, signature) => {
-  if (!rawBody || !signature) return false;
+// ── Refund Status (LOG-022) ───────────────────────────────────────────────────
+export const getRefundStatus = async (merchantRefundId) => {
+  const client = await getClient();
+  const response = await client.getRefundStatus(merchantRefundId);
+  console.log('📥 Refund status response:', JSON.stringify(response));
+  return {
+    state:       response?.state,
+    amount:      response?.amount,
+    rawResponse: response,
+  };
+};
+
+// ── Callback (webhook) Verification — PhonePe PG v2 (INT-001) ────────────────
+// PhonePe PG v2 sends header  Authorization: SHA256("<username>:<password>")  (hex),
+// where username/password are the webhook credentials you set in the PhonePe dashboard.
+// This mirrors pg-sdk-node's StandardCheckoutClient.validateCallback (CommonUtils.isCallbackValid),
+// using a constant-time comparison. Set PHONEPE_WEBHOOK_USERNAME / PHONEPE_WEBHOOK_PASSWORD in .env.
+export const isWebhookConfigured = () =>
+  !!(process.env.PHONEPE_WEBHOOK_USERNAME && process.env.PHONEPE_WEBHOOK_PASSWORD);
+
+export const verifyCallbackSignature = (authorizationHeader) => {
+  if (!isWebhookConfigured() || typeof authorizationHeader !== 'string') return false;
   try {
+    const received = authorizationHeader.trim().replace(/^SHA256\s+/i, '').toLowerCase();
     const expected = crypto
-      .createHmac('sha256', CFG.clientSecret)
-      .update(rawBody)
-      .digest('base64');
-    return expected === signature;
+      .createHash('sha256')
+      .update(`${process.env.PHONEPE_WEBHOOK_USERNAME}:${process.env.PHONEPE_WEBHOOK_PASSWORD}`)
+      .digest('hex');
+    if (received.length !== expected.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(received), Buffer.from(expected));
   } catch {
     return false;
   }
 };
+
+// Callback types that concern a payment order (refund events are acknowledged but not settled here)
+export const ORDER_CALLBACK_TYPES = new Set([
+  'CHECKOUT_ORDER_COMPLETED', 'CHECKOUT_ORDER_FAILED', 'CHECKOUT_TRANSACTION_ATTEMPT_FAILED',
+  'PG_ORDER_COMPLETED', 'PG_ORDER_FAILED', 'PG_TRANSACTION_ATTEMPT_FAILED',
+]);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -314,6 +341,7 @@ export default {
   initiatePayment,
   checkPaymentStatus,
   initiateRefund,
+  getRefundStatus,
   verifyCallbackSignature,
   checkPhonePeConfig,
   resetClient,

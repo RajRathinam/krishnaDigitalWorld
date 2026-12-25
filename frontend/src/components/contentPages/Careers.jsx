@@ -130,7 +130,7 @@ const Careers = () => {
                     alert("Please contact us via email for career opportunities.");
                 }
                 break;
-            case 'email':
+            case 'email': {
                 const email = shopInfo?.supportEmail || shopInfo?.email;
                 if (email) {
                     const subject = encodeURIComponent("Job Application - Sales Person Position");
@@ -140,6 +140,7 @@ const Careers = () => {
                     alert("Please visit our store or call us for career opportunities.");
                 }
                 break;
+            }
         }
     };
 

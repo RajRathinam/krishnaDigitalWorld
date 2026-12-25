@@ -40,6 +40,7 @@ export const ShopInfoProvider = ({ children }) => {
           supportEmail: response.data.supportEmail,
           supportPhone: response.data.supportPhone,
           whatsappNumber: response.data.whatsappNumber,
+          playStoreUrl: response.data.playStoreUrl,
           enable_add_to_cart_btn: response.data.enable_add_to_cart_btn !== undefined
             ? (response.data.enable_add_to_cart_btn === true || response.data.enable_add_to_cart_btn === 1 || response.data.enable_add_to_cart_btn === '1')
             : true,

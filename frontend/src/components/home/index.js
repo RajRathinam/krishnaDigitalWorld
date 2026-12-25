@@ -18,3 +18,5 @@ export { FeaturedProjects } from './FeaturedProjects';
 export { SignupDialog } from './SignupDialog';
 export { AdvertisementCarousel } from './AdvertisementCarousel';
 export { SubcategorySlider } from './SubcategorySlider';
+export { NewArrivals } from './NewArrivals';
+export { StoreVisit } from './StoreVisit';

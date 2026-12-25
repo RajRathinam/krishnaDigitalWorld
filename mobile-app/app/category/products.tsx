@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { goBack } from '@/services/navigation';
 import {
     View,
     Text,
@@ -90,7 +91,7 @@ export default function CategoryProductsScreen() {
         <SafeAreaView style={{ flex: 1, backgroundColor: '#f9fafb' }} edges={['left', 'right']}>
             <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 10 }]}>
                 <View style={styles.headerLeft}>
-                    <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+                    <TouchableOpacity onPress={() => goBack('/(tabs)/shop')} style={styles.backButton}>
                         <ArrowLeft size={24} color="#111827" />
                     </TouchableOpacity>
                     <Text style={styles.headerTitle} numberOfLines={1}>{displayTitle}</Text>
@@ -144,7 +145,7 @@ export default function CategoryProductsScreen() {
                                 <View style={{ paddingVertical: 20, alignItems: 'center' }}>
                                     <ActivityIndicator size="small" color="#FFC107" />
                                 </View>
-                            ) : null
+                            ) : undefined
                         }
                     />
                 ) : (

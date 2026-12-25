@@ -158,7 +158,7 @@ export function Footer() {
       setSocialMediaLinks(parsedLinks);
       
       // Debug in development
-      if (process.env.NODE_ENV === 'development') {
+      if (import.meta.env.DEV) { // TECH-002: Vite has no 'process' in the browser
         console.log('Original socialMedia:', shopInfo.socialMedia);
         console.log('Parsed socialMedia:', parsedLinks);
         console.log('Type of socialMedia:', typeof shopInfo.socialMedia);
@@ -211,7 +211,7 @@ export function Footer() {
         cleanedUrl.includes('wa.me') ||
         cleanedUrl.includes('whatsapp')) {
       
-      const phoneMatch = cleanedUrl.match(/[\d\+]{10,}/);
+      const phoneMatch = cleanedUrl.match(/[\d+]{10,}/);
       if (phoneMatch) {
         const phoneNumber = phoneMatch[0];
         const formattedNumber = phoneNumber.startsWith('+') ? phoneNumber : `+91${phoneNumber}`;

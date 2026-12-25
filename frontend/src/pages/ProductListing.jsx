@@ -3,6 +3,7 @@ import { useSearchParams, useParams, useNavigate } from "react-router-dom";
 import AOS from "aos";
 import "aos/dist/aos.css";
 import { Header } from "@/components/layout/Header";
+import FestivalShopBanner from "@/components/festival/FestivalShopBanner";
 import { Footer } from "@/components/layout/Footer";
 import { ProductCard } from "@/components/product/ProductCard";
 import { ChevronDown, ChevronUp, X, Grid3X3, List, SlidersHorizontal, Search, Check } from "lucide-react";
@@ -527,6 +528,9 @@ export default function ProductListing() {
       </div>
 
       <div className="container py-3 md:py-6 px-3 md:px-4">
+
+        {/* Festival offer ribbon (admin > Festival Themes) */}
+        <FestivalShopBanner />
 
         {/* Page header */}
         <div className="flex flex-col gap-3 mb-4 md:mb-6" data-aos="fade-up">

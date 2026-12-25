@@ -1,10 +1,14 @@
+import { adminOnlyAction } from '../middleware/permissions.js'; // SEC-017
 import { Advertisement, User } from '../models/index.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Op } from 'sequelize'; // Import Op for operators
+import { removeStoredFiles } from '../utils/fileCleanup.js';
+import { shouldCountAdEvent } from '../utils/adEventGuard.js';
 
 const __filename = fileURLToPath(import.meta.url);
+import { getPagination } from '../utils/pagination.js';
 const __dirname = path.dirname(__filename);
 
 /**
@@ -103,7 +107,8 @@ export const getActiveAdvertisements = async (req, res) => {
     console.log('=== GET ACTIVE ADVERTISEMENTS ===');
     console.log('Query params:', req.query);
     
-    const { position, limit = 10 } = req.query;
+    const { position } = req.query;
+    const { limit } = getPagination(req.query, { defaultLimit: 10 }); // PERF-001: capped page size
     
     const whereClause = {
       isActive: true,
@@ -345,6 +350,9 @@ export const createAdvertisement = async (req, res) => {
  * @access  Private (Admin)
  */
 export const updateAdvertisement = async (req, res) => {
+  // FILE-003: replaced files are collected here and deleted only after advertisement.update() succeeded
+  const staleFiles = [];
+  let updated = false;
   try {
     console.log('=== UPDATE ADVERTISEMENT REQUEST ===');
     console.log('Advertisement ID:', req.params.id);
@@ -431,20 +439,11 @@ export const updateAdvertisement = async (req, res) => {
     if (req.files?.video && req.files.video.length > 0) {
       const file = req.files.video[0];
       
-      // Delete old video file if exists
+      // Old video file is removed after the update succeeds (FILE-003)
       if (advertisement.videoUrl) {
-        const oldFilename = path.basename(advertisement.videoUrl);
-        try {
-          const oldPath = path.join(__dirname, '..', 'uploads', 'ads-videos', oldFilename);
-          if (fs.existsSync(oldPath)) {
-            fs.unlinkSync(oldPath);
-            console.log('Deleted old video file:', oldFilename);
-          }
-        } catch (err) {
-          console.error('Error deleting old video file:', err);
-        }
+        staleFiles.push(`/uploads/ads-videos/${path.basename(advertisement.videoUrl)}`);
       }
-      
+
       updateData.videoUrl = `/uploads/ads-videos/${file.filename}`;
     }
     
@@ -452,20 +451,11 @@ export const updateAdvertisement = async (req, res) => {
     if (req.files?.thumbnail && req.files.thumbnail.length > 0) {
       const file = req.files.thumbnail[0];
       
-      // Delete old thumbnail if exists
+      // Old thumbnail is removed after the update succeeds (FILE-003)
       if (advertisement.thumbnailUrl) {
-        const oldFilename = path.basename(advertisement.thumbnailUrl);
-        try {
-          const oldPath = path.join(__dirname, '..', 'uploads', 'ads-thumbnails', oldFilename);
-          if (fs.existsSync(oldPath)) {
-            fs.unlinkSync(oldPath);
-            console.log('Deleted old thumbnail file:', oldFilename);
-          }
-        } catch (err) {
-          console.error('Error deleting old thumbnail file:', err);
-        }
+        staleFiles.push(`/uploads/ads-thumbnails/${path.basename(advertisement.thumbnailUrl)}`);
       }
-      
+
       updateData.thumbnailUrl = `/uploads/ads-thumbnails/${file.filename}`;
     }
     
@@ -480,7 +470,11 @@ export const updateAdvertisement = async (req, res) => {
     
     // Update the advertisement
     await advertisement.update(updateData);
-    
+    updated = true;
+
+    // FILE-003: the record no longer points at the replaced files
+    await removeStoredFiles(staleFiles, { keep: [updateData.videoUrl, updateData.thumbnailUrl] });
+
     // Fetch the updated advertisement
     const updatedAdvertisement = await Advertisement.findByPk(advertisement.id);
     
@@ -491,9 +485,9 @@ export const updateAdvertisement = async (req, res) => {
     });
     
   } catch (error) {
-    // Cleanup uploaded files on error
-    cleanupUploadedFiles(req);
-    
+    // Cleanup uploaded files on error (not when the update itself already succeeded)
+    if (!updated) cleanupUploadedFiles(req);
+
     console.error('Update advertisement error:', error);
     
     if (error.name === 'SequelizeValidationError') {
@@ -516,6 +510,8 @@ export const updateAdvertisement = async (req, res) => {
  * @access  Private (Admin)
  */
 export const deleteAdvertisement = async (req, res) => {
+  // SEC-017: a permanent delete (?hardDelete=true) is admin-only; subadmins can deactivate
+  if (req.query.hardDelete === 'true' && !adminOnlyAction(req, res, 'Permanently deleting an advertisement')) return;
   try {
     const advertisement = await Advertisement.findByPk(req.params.id);
     
@@ -629,7 +625,10 @@ export const incrementAdViews = async (req, res) => {
       });
     }
     
-    await advertisement.incrementViews();
+    // SEC-019: one counted view per IP and ad per 10 minutes; repeats answer 200 but change nothing
+    if (shouldCountAdEvent('view', advertisement.id, req.ip)) {
+      await advertisement.incrementViews();
+    }
     
     res.status(200).json({
       success: true,
@@ -661,7 +660,10 @@ export const incrementAdClicks = async (req, res) => {
       });
     }
     
-    await advertisement.incrementClicks();
+    // SEC-019: one counted click per IP and ad per 30 seconds
+    if (shouldCountAdEvent('click', advertisement.id, req.ip)) {
+      await advertisement.incrementClicks();
+    }
     
     res.status(200).json({
       success: true,

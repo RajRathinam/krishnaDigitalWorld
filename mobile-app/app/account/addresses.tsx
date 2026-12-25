@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Alert, StyleSheet, Pressable, KeyboardAvoidingView, Platform, RefreshControl, Linking } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapPin, Plus, Home, Briefcase, User, X, Edit2, Trash2, CheckCircle2, ChevronLeft, MapPinned } from 'lucide-react-native';
@@ -238,7 +239,7 @@ export default function AddressesScreen() {
                     {/* Header Row */}
                     <View className="flex-row items-center justify-between mb-6">
                         <View className="flex-row items-center">
-                            <TouchableOpacity onPress={() => router.back()} className="mr-3 p-2 bg-white rounded-full shadow-sm">
+                            <TouchableOpacity onPress={() => goBack('/(tabs)/account')} className="mr-3 p-2 bg-white rounded-full shadow-sm">
                                 <ChevronLeft size={20} color="#111827" />
                             </TouchableOpacity>
                             <Text className="text-xl font-bold text-gray-900">My Addresses</Text>

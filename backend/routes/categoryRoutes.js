@@ -1,3 +1,4 @@
+import { auditAction } from '../utils/audit.js'; // TECH-005
 // routes/categoryRoutes.js
 import express from 'express';
 import multer from 'multer';
@@ -11,7 +12,10 @@ import {
   deleteCategory,
   updateCategoryStatus
 } from '../controllers/categoryController.js';
-import { authenticate, requireAdminOrSubadmin } from '../middleware/auth.js';
+import { authenticate } from '../middleware/auth.js';
+import { requirePermission } from '../middleware/permissions.js'; // SEC-017
+import { guardUploads } from '../utils/imageGuard.js'; // SEC-016
+import { IMAGE_MAX_BYTES } from '../config/uploadLimits.js'; // FILE-008
 import { 
   fileFilter,
   handleCategoryUploadError 
@@ -23,16 +27,9 @@ const __dirname = path.dirname(__filename);
 const router = express.Router();
 
 // Create uploads directories if they don't exist
-import fs from 'fs';
-const categoriesUploadDir = path.join(__dirname, '..', 'uploads', 'categories');
-const subcategoriesUploadDir = path.join(__dirname, '..', 'uploads', 'subcategories');
-
-if (!fs.existsSync(categoriesUploadDir)) {
-  fs.mkdirSync(categoriesUploadDir, { recursive: true });
-}
-if (!fs.existsSync(subcategoriesUploadDir)) {
-  fs.mkdirSync(subcategoriesUploadDir, { recursive: true });
-}
+import { uploadsSubdir } from '../config/uploadPaths.js'; // FILE-007
+const categoriesUploadDir = uploadsSubdir('categories');
+const subcategoriesUploadDir = uploadsSubdir('subcategories');
 
 // Configure multer for both field types
 const upload = multer({
@@ -43,7 +40,7 @@ const upload = multer({
       } else if (file.fieldname === 'subcategoryImages') {
         cb(null, subcategoriesUploadDir);
       } else {
-        cb(null, 'uploads/');
+        cb(null, uploadsSubdir()); // FILE-007: absolute uploads folder
       }
     },
     filename: (req, file, cb) => {
@@ -62,7 +59,7 @@ const upload = multer({
   }),
   fileFilter: fileFilter,
   limits: { 
-    fileSize: 50 * 1024 * 1024, // 5MB
+    fileSize: IMAGE_MAX_BYTES, // FILE-008: was 50MB with a "5MB" comment
     files: 21 // 1 category image + 20 subcategory images
   }
 });
@@ -75,7 +72,7 @@ router.get('/:id', getCategory);
 router.post(
   '/', 
   authenticate, 
-  requireAdminOrSubadmin,
+  requirePermission('catalog.manage'),
   (req, res, next) => {
     upload.fields([
       { name: 'categoryImage', maxCount: 1 },
@@ -85,16 +82,16 @@ router.post(
         console.error('Multer error:', err);
         return handleCategoryUploadError(err, req, res, next);
       }
-      next();
+      guardUploads()(req, res, next); // SEC-016: magic-byte check + re-encode
     });
   },
-  createCategory
+  auditAction('category.create', { entity: 'Category', idParam: 'id' }), createCategory
 );
 
 router.put(
   '/:id', 
   authenticate, 
-  requireAdminOrSubadmin,
+  requirePermission('catalog.manage'),
   (req, res, next) => {
     upload.fields([
       { name: 'categoryImage', maxCount: 1 },
@@ -104,13 +101,13 @@ router.put(
         console.error('Multer error:', err);
         return handleCategoryUploadError(err, req, res, next);
       }
-      next();
+      guardUploads()(req, res, next); // SEC-016: magic-byte check + re-encode
     });
   },
-  updateCategory
+  auditAction('category.update', { entity: 'Category', idParam: 'id' }), updateCategory
 );
 
-router.delete('/:id', authenticate, requireAdminOrSubadmin, deleteCategory);
-router.patch('/:id/status', authenticate, requireAdminOrSubadmin, updateCategoryStatus);
+router.delete('/:id', authenticate, requirePermission('catalog.manage'), auditAction('category.delete', { entity: 'Category', idParam: 'id' }), deleteCategory);
+router.patch('/:id/status', authenticate, requirePermission('catalog.manage'), auditAction('category.status', { entity: 'Category', idParam: 'id' }), updateCategoryStatus);
 
 export default router;

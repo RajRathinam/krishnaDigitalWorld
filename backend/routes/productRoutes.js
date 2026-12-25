@@ -1,3 +1,4 @@
+import { auditAction } from '../utils/audit.js'; // TECH-005
 import express from 'express';
 import {
   getProducts,
@@ -13,14 +14,16 @@ import {
   getRelatedProducts,
   updateProductStock
 } from '../controllers/productController.js';
-import { authenticate, requireAdminOrSubadmin } from '../middleware/auth.js';
+import { authenticate, optionalAuthenticate } from '../middleware/auth.js';
+import { requirePermission } from '../middleware/permissions.js'; // SEC-017
 import { uploadProductImages, processUploadedFiles, validateProductImages, handleUploadError } from '../middleware/upload.js';
 import { productOwnerOrAdmin } from '../middleware/ownerOrAdmin.js';
 
 const router = express.Router();
 
 // Public routes
-router.get('/', getProducts);
+// optionalAuthenticate: staff (admin panel) get the larger page-size cap, everyone else max 100 (PERF-001)
+router.get('/', optionalAuthenticate, getProducts);
 router.get('/featured', getFeaturedProducts);
 router.get('/best-sellers', getBestSellers);
 router.get('/deal-of-the-day', getDealOfTheDay);
@@ -33,25 +36,25 @@ router.get('/:id/related', getRelatedProducts);
 router.post(
   '/',
   authenticate,
-  requireAdminOrSubadmin,
+  requirePermission('products.manage'),
   uploadProductImages(),
   handleUploadError,
   processUploadedFiles,
   validateProductImages,
-  createProduct
+  auditAction('product.create', { entity: 'Product', idParam: 'id' }), createProduct
 );
 
 router.put(
   '/:id',
   authenticate,
-  requireAdminOrSubadmin,
+  requirePermission('products.manage'),
   uploadProductImages(),
   handleUploadError,
   processUploadedFiles,
-  updateProduct
+  auditAction('product.update', { entity: 'Product', idParam: 'id' }), updateProduct
 );
 
-router.delete('/:id', authenticate, requireAdminOrSubadmin, deleteProduct);
-router.put('/:id/stock', authenticate, requireAdminOrSubadmin, updateProductStock);
+router.delete('/:id', authenticate, requirePermission('products.manage'), auditAction('product.delete', { entity: 'Product', idParam: 'id' }), deleteProduct);
+router.put('/:id/stock', authenticate, requirePermission('products.manage'), auditAction('product.stock', { entity: 'Product', idParam: 'id' }), updateProductStock);
 
 export default router;

@@ -1,0 +1,65 @@
+# Admin Panel Documentation - KrishnaDigitalWorld
+
+## 📂 Folder Structure
+```
+admin/
+├── src/
+│   ├── components/     # Management components (Order, Product, User, etc.)
+│   ├── pages/          # Entry pages (Admin.jsx, AdminLogin.jsx)
+│   ├── contexts/       # Auth state for admin users
+│   ├── services/       # Admin-specific API calls
+│   ├── lib/            # Shared utilities (Axios instance)
+│   └── App.jsx         # Admin routing and Guard setup
+└── package.json        # Dependencies
+```
+
+## 🛡️ Authentication & Security
+- **AdminLogin.jsx**: Specialized login page for administrative users.
+- **AdminGuard.jsx**: Component that wraps all admin routes to ensure only users with `admin` or `subadmin` roles can access them.
+- **Token Persistence**: Store in LocalStorage and attached to all outgoing API requests.
+
+## 🛣️ Routing (App.jsx)
+Main administrative routes:
+- `/overview`: Dashboard with total sales, orders, and user stats.
+- `/products`: Inventory management (Add, Edit, Delete products).
+- `/orders`: Order processing and status tracking.
+- `/analytics`: Deep dive into customer behavior and purchase history.
+- `/birthdays**: Automatic birthday wish and coupon management.
+- `/settings**: Shop configuration and sub-admin management.
+
+## 🕹️ Core Management Features
+
+### 1. Product Management (`ProductManagement.jsx`)
+- Full CRUD operations on products.
+- Multi-color image upload support.
+- Stock tracking per variant.
+- Category and Brand switching.
+
+### 2. Order Management (`OrderManagement.jsx`)
+- Real-time order tracking.
+- Status updates (Pending -> Processing -> Shipped -> Delivered).
+- Payment verification (COD/Paid manual checks).
+- Detailed order view with customer and item specifics.
+
+### 3. User & Analytics (`CustomerAnalytics.jsx`)
+- Customer growth charts.
+- Top-spending user identification.
+- Export user data to CSV for external marketing.
+- Account status toggling (Enable/Disable users).
+
+### 4. Marketing Tools
+- **Hero Slider**: Manage homepage banners.
+- **Birthday Wishes**: Automated system to reward customers on their birthdays.
+- **Advertisements**: Manage sidebars and promotional slots.
+
+## 🔌 API Mapping (Admin Services)
+All admin APIs are located in `src/services/api.js` under `adminApi`.
+
+| Management Area | API Methods | Purpose |
+|-----------------|-------------|---------|
+| Dashboard | `getDashboardStats` | Fetches counts and revenue |
+| Products | `getAllProducts`, `createProduct` | Inventory control |
+| Orders | `getAllOrders`, `updateOrderStatus` | Fulfillment logic |
+| Users | `getUserAnalytics`, `toggleUserStatus` | CRM and Moderation |
+| Marketing | `sendBirthdayWishes`, `broadcastCoupon`| Promotions |
+| Settings | `updateShopInfo`, `createSubadmin` | System config |

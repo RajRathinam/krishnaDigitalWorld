@@ -1,6 +1,7 @@
+import { adminOnlyAction } from '../middleware/permissions.js'; // SEC-017
 import { Brand, Product } from '../models/index.js';
 import { generateSlug } from '../utils/slugGenerator.js';
-import { deleteImage } from '../middleware/upload.js';
+import { removeStoredFiles } from '../utils/fileCleanup.js';
 
 /**
  * @desc    Get all brands
@@ -134,10 +135,14 @@ export const createBrand = async (req, res) => {
  * @access  Private (Admin)
  */
 export const updateBrand = async (req, res) => {
+  // FILE-003: old logo is deleted only after the update is saved; the new upload of a failed update is removed again
+  const newLogo = req.uploadedFiles && req.uploadedFiles.length > 0 ? req.uploadedFiles[0].url : null;
+  let saved = false;
   try {
     const brand = await Brand.findByPk(req.params.id);
 
     if (!brand) {
+      await removeStoredFiles([newLogo]);
       return res.status(404).json({
         success: false,
         message: 'Brand not found'
@@ -145,18 +150,19 @@ export const updateBrand = async (req, res) => {
     }
 
     // Process logo update
+    const oldLogo = brand.logo;
     if (req.uploadedFiles && req.uploadedFiles.length > 0) {
-      // Delete old logo from local storage if exists
-      if (brand.logo && brand.logo.startsWith('/uploads/')) {
-        const filename = brand.logo.replace('/uploads/', '');
-        await deleteImage(filename);
-      }
-
       req.body.logo = req.uploadedFiles[0].url;
     }
 
     // Update brand
     await brand.update(req.body);
+    saved = true;
+
+    // The record now points at the new logo, so the old file can go
+    if (newLogo && oldLogo && oldLogo.startsWith('/uploads/')) {
+      await removeStoredFiles([oldLogo], { keep: [newLogo] });
+    }
 
     res.status(200).json({
       success: true,
@@ -164,6 +170,7 @@ export const updateBrand = async (req, res) => {
       data: brand
     });
   } catch (error) {
+    if (!saved) await removeStoredFiles([newLogo]);
     console.error('Update brand error:', error);
 
     if (error.name === 'SequelizeUniqueConstraintError') {
@@ -186,6 +193,8 @@ export const updateBrand = async (req, res) => {
  * @access  Private (Admin)
  */
 export const deleteBrand = async (req, res) => {
+  // SEC-017: a permanent delete (?hardDelete=true) is admin-only; subadmins can deactivate
+  if (req.query.hardDelete === 'true' && !adminOnlyAction(req, res, 'Permanently deleting a brand')) return;
   try {
     const brand = await Brand.findByPk(req.params.id);
 
@@ -208,15 +217,12 @@ export const deleteBrand = async (req, res) => {
       });
     }
 
-    // Delete logo from local storage if exists
-    if (brand.logo && brand.logo.startsWith('/uploads/')) {
-      const filename = brand.logo.replace('/uploads/', '');
-      await deleteImage(filename);
-    }
-
-    // Soft delete or hard delete
-    if (req.query.hardDelete === 'true') {
+    // FILE-005: the logo stays on a soft delete (the brand can be re-activated) and is removed only after a committed hard delete
+    const hardDelete = req.query.hardDelete === 'true';
+    const logo = brand.logo;
+    if (hardDelete) {
       await brand.destroy();
+      if (logo && logo.startsWith('/uploads/')) await removeStoredFiles([logo]);
     } else {
       await brand.update({ isActive: false });
     }

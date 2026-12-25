@@ -155,18 +155,18 @@ export const HeroSliderManagement = () => {
     return (
         <div className="space-y-6 animate-in fade-in duration-500">
             <Card>
-                <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 pb-4">
+                <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
                     <div>
                         <CardTitle>Hero Slider Management</CardTitle>
                         <CardDescription>Upload and manage homepage banner slides</CardDescription>
                     </div>
-                    <Button onClick={() => { resetForm(); setIsDialogOpen(true); }}>
+                    <Button onClick={() => { resetForm(); setIsDialogOpen(true); }} className="w-full sm:w-auto shrink-0">
                         <Plus className="h-4 w-4 mr-2" /> Add Slide
                     </Button>
                 </CardHeader>
                 <CardContent>
                     <div className="rounded-md border">
-                        <Table>
+                        <Table className="min-w-[720px]">
                             <TableHeader>
                                 <TableRow>
                                     <TableHead className="w-[150px]">Image</TableHead>
@@ -250,7 +250,7 @@ export const HeroSliderManagement = () => {
 
         <div className="grid gap-4 py-4">
             {/* First row: 3 fields */}
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-2">
                     <Label>Title</Label>
                     <Input
@@ -290,7 +290,7 @@ export const HeroSliderManagement = () => {
             </div>
 
             {/* Second row: 3 fields */}
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-2">
                     <Label>CTA Button Text</Label>
                     <Input
@@ -307,7 +307,7 @@ export const HeroSliderManagement = () => {
                         placeholder="e.g. /products"
                     />
                 </div>
-                <div className="flex items-center gap-2 pt-8">
+                <div className="flex items-center gap-2 pt-0 sm:pt-8">
                     <Switch
                         checked={form.isActive}
                         onCheckedChange={(c) => setForm({ ...form, isActive: c })}
@@ -317,9 +317,9 @@ export const HeroSliderManagement = () => {
             </div>
 
             {/* Image upload section - still full width */}
-            <div className="space-y-2 flex items-center gap-10">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-10 space-y-0 sm:space-y-2">
                 <Label>Slide Image *</Label>
-                <div className="border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center gap-2">
+                <div className="border-2 border-dashed rounded-lg p-4 sm:p-6 flex flex-col items-center justify-center gap-2 min-w-0">
                     {previewUrl ? (
                         <div className="relative w-full h-32 rounded-md overflow-hidden bg-muted">
                             <img src={previewUrl} className="h-full w-full object-contain" alt="Preview" />
@@ -339,7 +339,7 @@ export const HeroSliderManagement = () => {
                             <Input
                                 type="file"
                                 accept="image/*"
-                                className="w-fit"
+                                className="w-fit max-w-full"
                                 onChange={handleFileChange}
                             />
                         </>

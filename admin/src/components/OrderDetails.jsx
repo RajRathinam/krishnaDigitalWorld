@@ -146,12 +146,12 @@ export const OrderDetails = () => {
         <div className="space-y-6 animate-in fade-in-50">
 
             {/* ── Page header ── */}
-            <div className="flex items-center gap-4">
-                <Button variant="outline" size="icon" onClick={() => navigate(-1)}>
+            <div className="flex items-start sm:items-center gap-3 sm:gap-4">
+                <Button variant="outline" size="icon" className="shrink-0" onClick={() => navigate(-1)}>
                     <ArrowLeft className="h-4 w-4" />
                 </Button>
-                <div>
-                    <h1 className="text-2xl font-bold flex items-center gap-2 flex-wrap">
+                <div className="min-w-0">
+                    <h1 className="text-lg sm:text-2xl font-bold flex items-center gap-2 flex-wrap break-all">
                         Order {order.orderNumber}
                         <Badge variant="outline" className={`${STATUS_STYLES[order.orderStatus] || "bg-gray-100 text-gray-800 border-gray-200"} capitalize`}>
                             {order.orderStatus}
@@ -163,7 +163,7 @@ export const OrderDetails = () => {
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
 
                 {/* ══ Left/Main — 2 cols ══ */}
                 <div className="lg:col-span-2 space-y-6">
@@ -171,14 +171,14 @@ export const OrderDetails = () => {
                     {/* ── Order Items table ── */}
                     <Card>
                         <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <Package className="h-5 w-5" />
+                            <CardTitle className="flex items-center gap-2 text-lg sm:text-2xl">
+                                <Package className="h-5 w-5 shrink-0" />
                                 Order Items ({orderItems.length} product{orderItems.length !== 1 ? "s" : ""})
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
-                            <div className="rounded-md border overflow-hidden">
-                                <Table>
+                            <div className="rounded-md border overflow-x-auto">
+                                <Table className="min-w-[520px]">
                                     <TableHeader>
                                         <TableRow className="bg-muted/40">
                                             <TableHead className="w-12" />

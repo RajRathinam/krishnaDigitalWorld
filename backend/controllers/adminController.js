@@ -1,3 +1,6 @@
+import { startOfShopWeek, startOfShopMonth, startOfShopMonthOffset, shopMonthLabel } from '../utils/shopTime.js'; // LOG-020
+import { revokeAllUserTokens } from '../utils/tokenRevocation.js'; // SEC-011
+import { setAuditDetails } from '../utils/audit.js'; // TECH-005
 import {
   User,
   Order,
@@ -12,6 +15,8 @@ import {
 import { Op } from 'sequelize';
 import { format } from 'date-fns';
 import { createObjectCsvStringifier } from 'csv-writer';
+import { neutralizeRecord } from '../utils/csvSafe.js';
+import { getAdminPagination } from '../utils/pagination.js';
 
 /**
  * @desc    Get dashboard statistics
@@ -77,8 +82,13 @@ export const getDashboardStats = async (req, res) => {
     // Popular products by sales quantity
     let popularProducts = [];
     try {
+      // LOG-020: the ranking covers the LAST 30 DAYS of orders that were not cancelled (was: just the newest 200 orders of any kind);
+      // only the items column is read, capped at 5000 orders. The quantities are still added up in JavaScript because the items are
+      // stored as JSON inside the order (a SQL aggregate would need normalised order items - DB-004).
+      const popularSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
       const ordersForStats = await Order.findAll({
-        limit: 200,
+        where: { orderStatus: { [Op.ne]: 'cancelled' }, created_at: { [Op.gte]: popularSince } },
+        limit: 5000,
         attributes: ['orderItems'],
         order: [['id', 'DESC']]
       });
@@ -136,11 +146,9 @@ export const getDashboardStats = async (req, res) => {
     let newOrdersThisMonth = 0;
 
     try {
-      const now          = new Date();
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      const startOfWeek  = new Date(now);
-      startOfWeek.setDate(now.getDate() - now.getDay());
-      startOfWeek.setHours(0, 0, 0, 0);
+      // LOG-020: week / month start in the shop's time zone (Asia/Kolkata), not the server's
+      const startOfMonth = startOfShopMonth();
+      const startOfWeek  = startOfShopWeek();
 
       // ── Base filter shared by all three revenue queries ──
       // paymentStatus = 'paid'  AND  orderStatus != 'cancelled'
@@ -157,14 +165,14 @@ export const getDashboardStats = async (req, res) => {
       // Monthly revenue (non-cancelled, paid, this month)
       monthlyRevenue = parseFloat(
         await Order.sum('finalAmount', {
-          where: { ...revenueWhere, createdAt: { [Op.gte]: startOfMonth } }
+          where: { ...revenueWhere, created_at: { [Op.gte]: startOfMonth } } // LOG-020: the Order model's time column is created_at ('createdAt' made this query fail and the error was swallowed, so the month/week figures were always 0)
         }) || 0
       );
 
       // Weekly revenue (non-cancelled, paid, this week)
       weeklyRevenue = parseFloat(
         await Order.sum('finalAmount', {
-          where: { ...revenueWhere, createdAt: { [Op.gte]: startOfWeek } }
+          where: { ...revenueWhere, created_at: { [Op.gte]: startOfWeek } }
         }) || 0
       );
 
@@ -179,7 +187,7 @@ export const getDashboardStats = async (req, res) => {
       });
 
       newOrdersThisMonth = await Order.count({
-        where: { createdAt: { [Op.gte]: startOfMonth } }
+        where: { created_at: { [Op.gte]: startOfMonth } }
       });
 
       console.log('Revenue (cancelled excluded):', { totalRevenue, monthlyRevenue, weeklyRevenue });
@@ -265,9 +273,11 @@ export const testStats = async (req, res) => {
       }
     });
   } catch (error) {
+    console.error('Admin controller error:', error);
+    // SEC-015: no internal error text for clients
     res.status(500).json({
       success: false,
-      message: error.message
+      message: 'Server error'
     });
   }
 };
@@ -427,7 +437,7 @@ export const exportUsers = async (req, res) => {
       ]
     });
 
-    const csvString = csvStringifier.getHeaderString() + csvStringifier.stringifyRecords(csvData);
+    const csvString = csvStringifier.getHeaderString() + csvStringifier.stringifyRecords(csvData.map(neutralizeRecord)); // SEC-024
 
     // Set headers for CSV download
     res.setHeader('Content-Type', 'text/csv');
@@ -457,13 +467,11 @@ export const searchUsers = async (req, res) => {
       isActive,
       dateFrom,
       dateTo,
-      page = 1,
-      limit = 20,
       sortBy = 'createdAt',
       sortOrder = 'desc'
     } = req.query;
 
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
 
     // Build where clause
     const where = {};
@@ -644,6 +652,17 @@ export const getUserDetails = async (req, res) => {
     });
   }
 };
+// ---- Staff role hierarchy (SEC-001) ----
+const ROLE_RANK = { customer: 0, subadmin: 1, admin: 2 };
+// Fields staff may edit through the generic user update endpoint.
+// phone (login identity), customerCode, isVerified, OTP counters, etc. are intentionally excluded.
+const ADMIN_EDITABLE_USER_FIELDS = ['name', 'email', 'dateOfBirth'];
+// Roles that may be assigned through this endpoint. Admin accounts are never created here.
+const ASSIGNABLE_ROLES = ['customer', 'subadmin'];
+// True when actor's role is strictly higher than target's role
+const outranks = (actor, target) =>
+  (ROLE_RANK[actor?.role] ?? -1) > (ROLE_RANK[target?.role] ?? Number.MAX_SAFE_INTEGER);
+
 /**
  * @desc    Update user (admin only)
  * @route   PUT /api/admin/users/:id
@@ -660,16 +679,69 @@ export const updateUser = async (req, res) => {
       });
     }
 
-    // Don't allow changing own role or deactivating own account
-    if (req.user.id === user.id && (req.body.role || req.body.isActive === false)) {
-      return res.status(400).json({
+    const isSelf = req.user.id === user.id;
+    const body = req.body || {};
+
+    // Staff may only manage accounts ranked below them (subadmin -> customers; admin -> customers & subadmins)
+    if (!isSelf && !outranks(req.user, user)) {
+      return res.status(403).json({
         success: false,
-        message: 'Cannot change your own role or deactivate your own account'
+        message: 'You do not have permission to modify this account'
       });
     }
 
-    // Update user
-    await user.update(req.body);
+    // Only explicitly allowed fields can be changed (prevents mass assignment of phone, role, etc.)
+    const notEditable = Object.keys(body).filter(k => !ADMIN_EDITABLE_USER_FIELDS.includes(k) && k !== 'role' && k !== 'isActive');
+    if (notEditable.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `These fields cannot be changed here: ${notEditable.join(', ')}`
+      });
+    }
+
+    const updates = {};
+    for (const field of ADMIN_EDITABLE_USER_FIELDS) {
+      if (body[field] !== undefined) updates[field] = body[field];
+    }
+
+    if (body.isActive !== undefined) {
+      if (typeof body.isActive !== 'boolean') {
+        return res.status(400).json({ success: false, message: 'isActive must be true or false' });
+      }
+      if (isSelf) {
+        return res.status(400).json({ success: false, message: 'Cannot change your own account status' });
+      }
+      updates.isActive = body.isActive;
+    }
+
+    if (body.role !== undefined) {
+      if (isSelf) {
+        return res.status(400).json({ success: false, message: 'Cannot change your own role' });
+      }
+      if (req.user.role !== 'admin') {
+        return res.status(403).json({ success: false, message: 'Only an admin can change user roles' });
+      }
+      if (!ASSIGNABLE_ROLES.includes(body.role)) {
+        return res.status(400).json({
+          success: false,
+          message: `Role must be one of: ${ASSIGNABLE_ROLES.join(', ')}`
+        });
+      }
+      updates.role = body.role;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid fields to update' });
+    }
+
+    // TECH-005: exact old and new values of the changed fields go into the audit trail
+    setAuditDetails(res, { entityId: user.id, before: Object.fromEntries(Object.keys(updates).map((k) => [k, user[k]])), after: updates });
+
+    // Update only the whitelisted fields
+    await user.update(updates, { fields: Object.keys(updates) });
+    // SEC-011: a role change or deactivation ends every session of that user (their old tokens carried the old rights)
+    if ('role' in updates || updates.isActive === false) await revokeAllUserTokens(user.id);
+    console.info(`[admin-audit] user ${req.user.id} (${req.user.role}) updated user ${user.id}: ${Object.keys(updates).join(', ')}`);
 
     const updatedUser = await User.findByPk(req.params.id, {
     });
@@ -721,8 +793,17 @@ export const toggleUserStatus = async (req, res) => {
       });
     }
 
+    // Staff may only change the status of accounts ranked below them
+    if (req.user.id !== user.id && !outranks(req.user, user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'You do not have permission to change the status of this account'
+      });
+    }
+
     // Toggle status
     await user.update({ isActive: !user.isActive });
+    console.info(`[admin-audit] user ${req.user.id} (${req.user.role}) set user ${user.id} isActive=${user.isActive}`);
 
     res.status(200).json({
       success: true,
@@ -765,8 +846,17 @@ export const deleteUser = async (req, res) => {
       });
     }
 
+    // Staff may only deactivate accounts ranked below them
+    if (!outranks(req.user, user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'You do not have permission to delete this account'
+      });
+    }
+
     // Soft delete (deactivate)
     await user.update({ isActive: false });
+    console.info(`[admin-audit] user ${req.user.id} (${req.user.role}) deactivated user ${user.id}`);
 
     // Optional: Archive user data
     // await user.destroy(); // For hard delete
@@ -790,15 +880,14 @@ export const deleteUser = async (req, res) => {
  * @access  Private (Admin)
  */
 export const getUserOrdersAdmin = async (req, res) => {
-  try {
-    const { page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
+  try {
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
 
     const { count, rows: orders } = await Order.findAndCountAll({
       where: { userId: req.params.id },
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['createdAt', 'DESC']],
+      order: [['created_at', 'DESC']],
       include: [
         {
           model: User,
@@ -835,15 +924,14 @@ export const getUserOrdersAdmin = async (req, res) => {
  * @access  Private (Admin)
  */
 export const getUserReviewsAdmin = async (req, res) => {
-  try {
-    const { page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
+  try {
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
 
     const { count, rows: reviews } = await Review.findAndCountAll({
       where: { userId: req.params.id },
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['createdAt', 'DESC']],
+      order: [['created_at', 'DESC']],
       include: [
         {
           model: User,
@@ -924,11 +1012,9 @@ export const getUserCartAdmin = async (req, res) => {
  */
 export const getCustomerAnalytics = async (req, res) => {
   try {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 15;
     const search = req.query.search || '';
     const status = req.query.status || 'all';
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getAdminPagination(req.query, 15); // PERF-001: capped page size
 
     // Get base stats
     const totalCustomers = await User.count({ where: { role: 'customer', isActive: true } }).catch(() => 0);
@@ -939,59 +1025,50 @@ export const getCustomerAnalytics = async (req, res) => {
     const orderedCustomers = parseInt(orderedCustomersQuery[0]?.count || 0);
     const signupOnlyCustomers = Math.max(0, totalCustomers - orderedCustomers);
 
-    // Build conditions for data fetch
-    let whereClause = { role: 'customer', isActive: true };
-    if (search) {
-      whereClause[Op.or] = [
-        { name: { [Op.like]: `%${search}%` } },
-        { email: { [Op.like]: `%${search}%` } },
-        { phone: { [Op.like]: `%${search}%` } },
-        { customerCode: { [Op.like]: `%${search}%` } }
-      ];
+    // PERF-003: the order figures are computed ONCE per customer in a grouped derived table that is joined to users (before: two
+    // correlated sub-queries per customer row, and the total was counted by loading every matching customer). The total is a COUNT(*).
+    const searchText = String(search || '').trim().slice(0, 100);
+    const likeText = `%${searchText.replace(/[\\%_]/g, (ch) => '\\' + ch)}%`;
+    const where = ["u.role = 'customer'", 'u.is_active = 1'];
+    const params = {};
+    if (searchText) {
+      where.push('(u.name LIKE :like OR u.email LIKE :like OR u.phone LIKE :like OR u.customer_code LIKE :like)');
+      params.like = likeText;
     }
+    if (status === 'ordered') where.push('COALESCE(agg.order_count, 0) > 0');
+    else if (status === 'signup-only') where.push('COALESCE(agg.order_count, 0) = 0');
 
-    let havingClause = undefined;
-    if (status === 'ordered') havingClause = sequelize.literal(`orderCount > 0`);
-    else if (status === 'signup-only') havingClause = sequelize.literal(`orderCount = 0`);
+    const fromSql = `
+      FROM users u
+      LEFT JOIN (
+        SELECT user_id,
+               COUNT(*) AS order_count,
+               SUM(CASE WHEN payment_status = 'paid' THEN final_amount ELSE 0 END) AS total_spent
+          FROM orders
+         WHERE order_status != 'cancelled'
+         GROUP BY user_id
+      ) agg ON agg.user_id = u.id
+      WHERE ${where.join(' AND ')}`;
 
-    const queryAttributes = [
-      'id', 'customerCode', 'name', 'email', 'phone', 'dateOfBirth',
-      'isVerified', 'isActive', 'profileImage', 'createdAt',
-      [
-        sequelize.literal(`(
-          SELECT COUNT(*) FROM orders 
-          WHERE orders.user_id = User.id AND orders.order_status != 'cancelled'
-        )`),
-        'orderCount'
-      ],
-      [
-        sequelize.literal(`(
-          SELECT SUM(final_amount) FROM orders 
-          WHERE orders.user_id = User.id AND orders.order_status != 'cancelled' AND orders.payment_status = 'paid'
-        )`),
-        'totalSpent'
-      ]
-    ];
-
-    // Get paginated customers
-    const customers = await User.findAll({
-      where: whereClause,
-      attributes: queryAttributes,
-      having: havingClause,
-      order: [['created_at', 'DESC']],
-      limit,
-      offset,
-      subQuery: false
-    });
-
-    // Get total matching count (without limit/offset) to compute totalPages
-    const allMatching = await User.findAll({
-      where: whereClause,
-      attributes: ['id', [sequelize.literal(`(SELECT COUNT(*) FROM orders WHERE orders.user_id = User.id AND orders.order_status != 'cancelled')`), 'orderCount']],
-      having: havingClause,
-      subQuery: false
-    });
-    const totalCount = allMatching.length;
+    const [rows, countRows] = await Promise.all([
+      sequelize.query(
+        `SELECT u.id, u.customer_code, u.name, u.email, u.phone, u.date_of_birth, u.is_verified, u.is_active, u.profile_image, u.created_at,
+                COALESCE(agg.order_count, 0) AS orderCount, agg.total_spent AS totalSpent
+         ${fromSql}
+         ORDER BY u.created_at DESC, u.id DESC
+         LIMIT :limit OFFSET :offset`,
+        { replacements: { ...params, limit, offset }, type: sequelize.QueryTypes.SELECT }
+      ),
+      sequelize.query(`SELECT COUNT(*) AS n ${fromSql}`, { replacements: params, type: sequelize.QueryTypes.SELECT })
+    ]);
+    const customers = rows.map((r) => ({
+      get: () => ({
+        id: r.id, customerCode: r.customer_code, name: r.name, email: r.email, phone: r.phone, dateOfBirth: r.date_of_birth,
+        isVerified: !!r.is_verified, isActive: !!r.is_active, profileImage: r.profile_image, createdAt: r.created_at,
+        orderCount: Number(r.orderCount) || 0, totalSpent: r.totalSpent
+      })
+    }));
+    const totalCount = Number(countRows[0]?.n) || 0;
     const totalPages = Math.ceil(totalCount / limit);
 
     const formattedCustomers = customers.map(customer => {
@@ -1053,24 +1130,18 @@ export const getCustomerAnalytics = async (req, res) => {
 export const getUserAnalytics = async (req, res) => {
   try {
     // You can keep your existing analytics or redirect to the new function
-    const today = new Date();
-    const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+    const startOfMonth = startOfShopMonth(); // LOG-020: shop time zone
 
-    // Get user growth data
+    // Get user growth data: the last 12 months, each from the first instant of the month to the last millisecond (shop time zone;
+    // the old range ended at the 00:00 of the month's last day, so that day's signups were never counted)
     const months = [];
     for (let i = 11; i >= 0; i--) {
-      const date = new Date();
-      date.setMonth(date.getMonth() - i);
-      months.push({
-        month: date.toLocaleString('default', { month: 'short' }),
-        year: date.getFullYear()
-      });
+      const startDate = startOfShopMonthOffset(-i);
+      months.push({ label: shopMonthLabel(startDate), startDate, endDate: new Date(startOfShopMonthOffset(-i + 1).getTime() - 1) });
     }
 
     const userGrowth = await Promise.all(
-      months.map(async ({ month, year }) => {
-        const startDate = new Date(year, new Date(`${month} 1, ${year}`).getMonth(), 1);
-        const endDate = new Date(year, startDate.getMonth() + 1, 0);
+      months.map(async ({ label, startDate, endDate }) => {
 
         const count = await User.count({
           where: {
@@ -1081,7 +1152,7 @@ export const getUserAnalytics = async (req, res) => {
           }
         }).catch(() => 0);
 
-        return { month: `${month} ${year}`, count };
+        return { month: label, count };
       })
     );
 

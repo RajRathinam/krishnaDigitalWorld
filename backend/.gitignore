@@ -1,4 +1,7 @@
 node_modules/
+# Uploads stay out of git, except the festival Lottie animations
+uploads/*
+!uploads/festival/
 .env
 .DS_Store
 *.log
@@ -11,4 +14,11 @@ yarn-error.log*
 *.env.development.local
 *.env.test.local
 *.env.production.local
-backend/server_log.txt
+# Logs / debug output (SEC-021; paths are relative to backend/)
+*_log.txt
+debug_*.txt
+v2_output.txt
+keys.txt
+# Firebase service-account key (push notifications) - never commit
+config/firebase-service-account.json
+*firebase-adminsdk*.json

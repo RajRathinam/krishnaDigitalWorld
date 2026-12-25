@@ -35,8 +35,10 @@ import { useLocalSearchParams, useFocusEffect } from 'expo-router';
 import ProductCard from '@/components/ProductCard';
 import { useNetwork } from '@/contexts/NetworkContext';
 import Header from '@/components/Header';
+import FestivalShopBanner from '@/components/festival/FestivalShopBanner';
 import { ProductCardSkeleton } from '@/components/SkeletonLoader';
 import api, { productApi, categoryApi } from '@/services/api';
+import { PRICE_RANGES } from '@/constants/priceRanges';
 
 // Sort options
 const SORT_OPTIONS = [
@@ -48,17 +50,7 @@ const SORT_OPTIONS = [
     { value: 'discount', label: 'Best Discount' },
 ];
 
-// Price ranges
-const PRICE_RANGES = [
-    { label: 'Any Price', min: null, max: null },
-    { label: 'Under ₹500', min: null, max: 500 },
-    { label: '₹500 – ₹1,000', min: 500, max: 1000 },
-    { label: '₹1,000 – ₹2,500', min: 1000, max: 2500 },
-    { label: '₹2,500 – ₹5,000', min: 2500, max: 5000 },
-    { label: '₹5,000 – ₹10,000', min: 5000, max: 10000 },
-    { label: '₹10,000 – ₹25,000', min: 10000, max: 25000 },
-    { label: 'Above ₹25,000', min: 25000, max: null },
-];
+// Price ranges (shared with the home screen's Shop by Budget)
 
 export default function ShopScreen() {
     const insets = useSafeAreaInsets();
@@ -202,11 +194,16 @@ export default function ShopScreen() {
 
         if (params.category) setSelectedCategory(params.category as string);
         if (params.subcategory) setSelectedSubcategory(params.subcategory as string);
+        // Home screen "Shop by Budget": /shop?priceRange=<index into PRICE_RANGES>
+        if (params.priceRange !== undefined) {
+            const idx = Number(params.priceRange);
+            if (Number.isInteger(idx) && idx > 0 && idx < PRICE_RANGES.length) setSelectedPriceRange(idx);
+        }
 
         return () => {
             if (abortControllerRef.current) abortControllerRef.current.abort();
         };
-    }, [params.category, params.subcategory]);
+    }, [params.category, params.subcategory, params.priceRange]);
 
     useEffect(() => {
         setPage(1);
@@ -609,6 +606,7 @@ export default function ShopScreen() {
                     showsVerticalScrollIndicator={false}
                     contentContainerStyle={styles.productList}
                     columnWrapperStyle={styles.columnWrapper}
+                    ListHeaderComponent={<FestivalShopBanner />}
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
@@ -628,7 +626,7 @@ export default function ShopScreen() {
                             <View style={{ paddingVertical: 20, alignItems: 'center' }}>
                                 <ActivityIndicator size="small" color="#FFC107" />
                             </View>
-                        ) : null
+                        ) : undefined
                     }
                     initialNumToRender={10}
                     windowSize={5}

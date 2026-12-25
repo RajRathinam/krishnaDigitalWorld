@@ -111,14 +111,12 @@ const Advertisement = sequelize.define('Advertisement', {
 
 // Instance method to increment views
 Advertisement.prototype.incrementViews = async function() {
-  this.views += 1;
-  await this.save();
+  await this.increment('views'); // SEC-019: atomic in SQL (read-modify-write lost counts under parallel requests)
 };
 
 // Instance method to increment clicks
 Advertisement.prototype.incrementClicks = async function() {
-  this.clicks += 1;
-  await this.save();
+  await this.increment('clicks'); // SEC-019: atomic in SQL
 };
 
 // Check if ad is expired based on views or dates

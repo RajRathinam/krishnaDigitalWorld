@@ -19,7 +19,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import api from "@/lib/api";
 import { getImageUrl, getVideoUrl } from "@/lib/utils";
-import { formatDate } from "@/lib/utils";
 
 export const AddAdvertisement = ({ onCreated }) => {
   const [advertisements, setAdvertisements] = useState([]);
@@ -355,18 +354,18 @@ export const AddAdvertisement = ({ onCreated }) => {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       <Card>
-        <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 pb-4">
+        <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
           <div>
             <CardTitle>Advertisement Management</CardTitle>
             <CardDescription>Add and manage video advertisements for your website</CardDescription>
           </div>
-          <Button onClick={() => { resetForm(); setIsDialogOpen(true); }}>
+          <Button onClick={() => { resetForm(); setIsDialogOpen(true); }} className="w-full sm:w-auto shrink-0">
             <Plus className="h-4 w-4 mr-2" /> Add Advertisement
           </Button>
         </CardHeader>
         <CardContent>
           <div className="rounded-md border">
-            <Table>
+            <Table className="min-w-[800px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[80px]">Preview</TableHead>
@@ -509,7 +508,7 @@ export const AddAdvertisement = ({ onCreated }) => {
           </DialogHeader>
 
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="grid grid-cols-2 mb-4">
+            <TabsList className="grid w-full sm:w-auto grid-cols-2 mb-4">
               <TabsTrigger value="details">Details</TabsTrigger>
               <TabsTrigger value="video">Video & Settings</TabsTrigger>
             </TabsList>
@@ -585,7 +584,7 @@ export const AddAdvertisement = ({ onCreated }) => {
               </div>
 
               {/* Date Range */}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="startDate">Start Date</Label>
                   <div className="flex items-center">
@@ -774,7 +773,7 @@ export const AddAdvertisement = ({ onCreated }) => {
               <div className="space-y-4 border rounded-lg p-4">
                 <Label className="text-base font-semibold">Video Settings</Label>
                 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-4">
                   <div className="flex items-center justify-between">
                     <Label htmlFor="autoplay" className="cursor-pointer">Autoplay</Label>
                     <Switch

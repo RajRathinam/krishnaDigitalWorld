@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import api from "@/lib/api";
+import { ADMIN_PAGE_SIZE, fetchAllPages } from "@/lib/pagination";
 import { getImageUrl } from "@/lib/utils"; 
 import {
   Select,
@@ -15,9 +16,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"; 
+import { csvCell } from "@/lib/csv";
 
 export const OfflineGiftClaims = () => {
     const [claims, setClaims] = useState([]);
+    const [totalItems, setTotalItems] = useState(0);
+    const [totalPages, setTotalPages] = useState(1);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
     const [searchInput, setSearchInput] = useState("");
@@ -27,16 +31,28 @@ export const OfflineGiftClaims = () => {
     const [exporting, setExporting] = useState(false);
     const { toast } = useToast();
 
+    // PERF-004: the server filters and pages (search, today-only, page, page size); the browser only shows one page
     useEffect(() => {
         fetchClaims();
-    }, []);
+    }, [page, pageSize, searchTerm, showToday]);
+
+    const claimParams = (extra = {}) => {
+        const params = new URLSearchParams(extra);
+        if (searchTerm) params.append("search", searchTerm);
+        if (showToday) params.append("today", "true");
+        return params;
+    };
 
     const fetchClaims = async () => {
         try {
             setLoading(true);
-            const res = await api.get("/gifts/claims");
-            const data = res.data?.data || res.data || [];
+            const params = claimParams({ page: String(page), limit: String(pageSize === "all" ? ADMIN_PAGE_SIZE : pageSize) });
+            const res = await api.get(`/gifts/claims?${params}`);
+            const data = res.data?.data || [];
             setClaims(Array.isArray(data) ? data : []);
+            const pg = res.data?.pagination;
+            setTotalItems(pg?.totalItems ?? (Array.isArray(data) ? data.length : 0));
+            setTotalPages(pg?.totalPages ?? 1);
         } catch (err) {
             console.error("Fetch claims error:", err);
             toast({
@@ -73,39 +89,31 @@ export const OfflineGiftClaims = () => {
         }
     };
 
-    const filteredClaims = claims.filter(claim => {
-        const matchesSearch = claim.user?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            claim.user?.phone?.includes(searchTerm) ||
-            claim.gift?.productName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            claim.status?.toLowerCase().includes(searchTerm.toLowerCase());
-            
-        if (!showToday) return matchesSearch;
-        
-        const claimDate = new Date(claim.createdAt || claim.created_at);
-        const today = new Date();
-        const isToday = claimDate.getDate() === today.getDate() &&
-            claimDate.getMonth() === today.getMonth() &&
-            claimDate.getFullYear() === today.getFullYear();
-            
-        return matchesSearch && isToday;
-    });
+    const filteredClaims = claims; // already filtered and paged by the server
 
     const handlePageSizeChange = (newSize) => {
         setPageSize(newSize);
         setPage(1);
     };
 
-    const handleExportClaims = () => {
-        if (!filteredClaims.length) {
+    const handleExportClaims = async () => {
+        if (!totalItems) {
             toast({ title: "No data", description: "There are no claims to export." });
             return;
         }
         
         setExporting(true);
         try {
-            const esc = (v) => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g,'""')}"` : s; };
+            // PERF-004: export every claim matching the current search / today filter, not just the page on screen
+            const exportClaims = await fetchAllPages(async (pg, limit) => {
+                const params = claimParams({ page: String(pg), limit: String(limit) });
+                const r = await api.get(`/gifts/claims?${params}`);
+                return r.data?.data || [];
+            });
+
+            const esc = csvCell; // SEC-024: formula-safe CSV cell
             const headers = ["User Name", "Phone", "Gift Item", "Bill Number", "Purchased Amount", "Status", "Date Scanned"].join(",");
-            const rows = filteredClaims.map(c => {
+            const rows = exportClaims.map(c => {
                 return [
                     c.user?.name || "",
                     c.user?.phone || "",
@@ -122,7 +130,7 @@ export const OfflineGiftClaims = () => {
                 download: `offline_claims_${new Date().toISOString().slice(0,10)}.csv`,
             });
             document.body.appendChild(link); link.click(); document.body.removeChild(link);
-            toast({ title: "Export successful", description: `${filteredClaims.length} records exported.` });
+            toast({ title: "Export successful", description: `${exportClaims.length} records exported.` });
         } catch (err) {
             toast({ title: "Export failed", description: err.message, variant: "destructive" });
         } finally {
@@ -143,16 +151,16 @@ export const OfflineGiftClaims = () => {
     return (
         <div className="space-y-6 animate-in fade-in duration-500">
             <Card>
-                <CardHeader className="flex flex-col gap-4 md:flex-row items-center justify-between pb-4">
+                <CardHeader className="flex flex-col gap-4 md:flex-row md:items-center justify-between space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
                     <div>
                         <CardTitle>Offline Gift Claims</CardTitle>
                         <p className="text-sm text-muted-foreground mt-1">
-                            Showing {filteredClaims.length} claims
+                            Showing {claims.length} of {totalItems} claims
                         </p>
                     </div>
                     
                     <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-                        <div className="flex flex-1 md:w-[250px] gap-2">
+                        <div className="flex w-full sm:w-auto sm:flex-1 md:w-[250px] gap-2">
                             <div className="relative flex-1">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                                 <Input
@@ -177,7 +185,7 @@ export const OfflineGiftClaims = () => {
                             Today Only
                         </Button>
 
-                        <div className="flex items-center gap-2 border-l pl-3 ml-1">
+                        <div className="flex items-center gap-2 sm:border-l sm:pl-3 sm:ml-1">
                             <span className="text-xs text-muted-foreground whitespace-nowrap">Show:</span>
                             <Select value={pageSize.toString()} onValueChange={handlePageSizeChange} disabled={loading}>
                                 <SelectTrigger className="w-[80px] h-9 text-sm"><SelectValue /></SelectTrigger>
@@ -195,7 +203,7 @@ export const OfflineGiftClaims = () => {
                 </CardHeader>
                 <CardContent>
                     <div className="rounded-md border">
-                        <Table>
+                        <Table className="min-w-[900px]">
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>User</TableHead>
@@ -223,8 +231,7 @@ export const OfflineGiftClaims = () => {
                                     </TableRow>
                                 ) : (
                                     (() => {
-                                        const currentSize = pageSize === "all" ? filteredClaims.length : parseInt(pageSize);
-                                        const paginated = filteredClaims.slice((page - 1) * currentSize, page * currentSize);
+                                        const paginated = filteredClaims;
                                         return paginated.map((claim) => (
                                             <TableRow key={claim.id}>
                                                 <TableCell>
@@ -299,9 +306,6 @@ export const OfflineGiftClaims = () => {
 
                     {/* Pagination */}
                     {(() => {
-                        const currentSize = pageSize === "all" ? filteredClaims.length : parseInt(pageSize);
-                        const totalPages = Math.ceil(filteredClaims.length / currentSize) || 1;
-                        
                         if (totalPages <= 1) return null;
                         
                         return (

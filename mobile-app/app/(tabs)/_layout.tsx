@@ -1,10 +1,17 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 import { Home, Search, ShoppingBag, User } from 'lucide-react-native';
-import { Platform, View, Text } from 'react-native';
+import { Platform, Pressable, PressableProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
+
+// Default tab button shows a dark Android ripple on press; render a plain
+// Pressable without ripple instead.
+function NoRippleTabButton(props: PressableProps & { href?: string }) {
+  const { href, ...rest } = props;
+  return <Pressable {...rest} android_ripple={undefined} />;
+}
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
@@ -16,6 +23,7 @@ export default function TabLayout() {
         tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
         tabBarInactiveTintColor: Colors[colorScheme ?? 'light'].tabIconDefault,
         headerShown: false,
+        tabBarButton: (props) => <NoRippleTabButton {...(props as PressableProps)} />,
         tabBarStyle: {
           borderTopWidth: 1,
           borderTopColor: '#F3F4F6',

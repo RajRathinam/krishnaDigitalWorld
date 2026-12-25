@@ -151,6 +151,7 @@ const PAYMENT_STATUS_CONFIG = {
   paid:     { label: "Paid",     color: "text-green-500",   bg: "bg-green-500/10"   },
   failed:   { label: "Failed",   color: "text-destructive", bg: "bg-destructive/10" },
   refunded: { label: "Refunded", color: "text-primary",     bg: "bg-primary/10"     },
+  refund_pending: { label: "Refund pending", color: "text-orange-500", bg: "bg-orange-500/10" },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -643,7 +644,10 @@ export default function OrderDetail() {
   if (!order) return null;
 
   const orderStatus   = order.orderStatus   || "pending";
-  const paymentStatus = order.paymentStatus || "pending";
+  // LOG-005: a cancelled order whose payment is still "paid" is waiting for its refund
+  const paymentStatus = orderStatus === "cancelled" && order.paymentStatus === "paid"
+    ? "refund_pending"
+    : (order.paymentStatus || "pending");
   const statusCfg     = STATUS_CONFIG[orderStatus]         || STATUS_CONFIG.pending;
   const paymentCfg    = PAYMENT_STATUS_CONFIG[paymentStatus] || PAYMENT_STATUS_CONFIG.pending;
 
@@ -824,6 +828,7 @@ export default function OrderDetail() {
                 {paymentStatus === "pending"  && <Clock       className="w-3.5 h-3.5" />}
                 {paymentStatus === "failed"   && <X           className="w-3.5 h-3.5" />}
                 {paymentStatus === "refunded" && <ReceiptText className="w-3.5 h-3.5" />}
+                {paymentStatus === "refund_pending" && <Clock className="w-3.5 h-3.5" />}
                 {paymentCfg.label}
               </div>
               <div>

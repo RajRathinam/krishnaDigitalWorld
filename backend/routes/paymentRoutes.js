@@ -1,3 +1,4 @@
+import { auditAction } from '../utils/audit.js'; // TECH-005
 // routes/paymentRoutes.js
 import express from 'express';
 import {
@@ -5,6 +6,7 @@ import {
   handleCallback,
   checkStatusHandler,
   initiateRefundHandler,
+  getRefundsHandler,
   checkPhonePeConfigHandler,
   testPaymentHandler,
   appRedirectHandler,
@@ -15,8 +17,8 @@ const router = express.Router();
 
 // ── Public ────────────────────────────────────────────────────────────────────
 
-// Helpful for debugging credentials / SDK setup
-router.get('/check-config', checkPhonePeConfigHandler);
+// Debugging aid for credentials / SDK setup. SEC-015: admin only (it reports the PhonePe environment and merchant id)
+router.get('/check-config', authenticate, requireAdmin, checkPhonePeConfigHandler);
 
 // Bounce PhonePe redirect back to app
 router.get('/app-redirect', appRedirectHandler);
@@ -35,16 +37,20 @@ router.get('/status/:merchantOrderId', authenticate, checkStatusHandler);
 
 // ── Authenticated (admin only) ────────────────────────────────────────────────
 
-router.post('/refund/:orderId', authenticate, requireAdmin, initiateRefundHandler);
+router.post('/refund/:orderId', authenticate, requireAdmin, auditAction('payment.refund', { entity: 'Order', idParam: 'orderId' }), initiateRefundHandler);
+// LOG-022: refund history / balance (?refresh=1 re-checks unfinished refunds with PhonePe)
+router.get('/refund/:orderId', authenticate, requireAdmin, getRefundsHandler);
 
 // ── Dev / Staging only ────────────────────────────────────────────────────────
 
-if (process.env.NODE_ENV !== 'production') {
+// TECH-003: only when NODE_ENV is exactly "development" (before: anything except "production", so a staging server with
+// NODE_ENV=staging or an unset NODE_ENV also served them)
+if (process.env.NODE_ENV === 'development') {
   // Quick SDK + config sanity check (no real payment initiated)
   router.post('/test', authenticate, testPaymentHandler);
 
   // Live SDK smoke-test — actually calls PhonePe UAT
-  router.get('/debug-sdk', async (req, res) => {
+  router.get('/debug-sdk', authenticate, requireAdmin, async (req, res) => {
     try {
       const { initiatePayment, checkPhonePeConfig } = await import('../services/phonePeService.js');
 

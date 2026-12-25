@@ -537,7 +537,7 @@ function PendingState({ navigate, onRetry }) {
           Check Again
         </button>
         <button
-          onClick={() => navigate(`/account/orders/${order.orderNumber}`)}
+          onClick={() => navigate("/account")} // TECH-002: `order` is not known in this pending view (it threw a ReferenceError)
           className="flex-1 py-2.5 flex items-center justify-center gap-2 h-11 border border-border hover:bg-muted font-medium rounded-xl transition-colors text-sm"
         >
           View Orders

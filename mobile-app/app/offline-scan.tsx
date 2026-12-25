@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, StyleSheet, TouchableOpacity, Dimensions, Modal, ActivityIndicator, ScrollView, TextInput, KeyboardAvoidingView, Platform, Alert, Linking } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
+import { clearPreloadedSource, createAudioPlayer, preload, setAudioModeAsync, type AudioPlayer, type AudioSource } from 'expo-audio';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { X, Gift, ArrowRight, AlertCircle, CheckCircle, QrCode, BookOpen, Lightbulb, Sparkles, Crown, Store, Camera as CameraIcon, ImageIcon, Receipt, IndianRupee, User as UserIcon, Star } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
+import { useFestivalTheme } from '@/contexts/FestivalThemeContext';
+import { resolveSoundUrl } from '@/components/festival/festivalUtils';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   FadeIn,
@@ -111,7 +115,7 @@ const ThirukkuralScreen = ({ isReady, onAwesome }: { isReady: boolean; onAwesome
     <Animated.View entering={FadeIn.duration(300)} style={styles.kuralOuter}>
       <LinearGradient
         colors={['#FFF8E7', '#FFFFFF', '#FFF3D6']}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
       <Sparkles size={20} color="#D97706" style={{ position: 'absolute', top: 18, left: 36 }} />
       <Sparkles size={14} color="#D97706" style={{ position: 'absolute', top: 44, right: 44 }} />
@@ -184,7 +188,11 @@ const ThirukkuralScreen = ({ isReady, onAwesome }: { isReady: boolean; onAwesome
 };
 
 // ─── Won Screen — premium fireworks celebration ────────────────────────────────
-const WonScreen = ({ giftResult, onClose }: any) => {
+const CRACKER_SOUND = require('@/assets/sounds/crackers.mp3');
+const SOUND_LOAD_TIMEOUT_MS = 5000;
+
+// festivalSoundUrl: the sound the admin uploaded for the live festival; the cracker sound plays when there is none or it cannot load
+const WonScreen = ({ giftResult, onClose, festivalSoundUrl }: any) => {
   const podiumGlow = useSharedValue(0.4);
   const imageGlow  = useSharedValue(0);
   const btnScale   = useSharedValue(1);
@@ -192,6 +200,62 @@ const WonScreen = ({ giftResult, onClose }: any) => {
   useEffect(() => {
     podiumGlow.value = withRepeat(withSequence(withTiming(0.75, { duration: 1400 }), withTiming(0.4, { duration: 1400 })), -1);
     imageGlow.value   = withDelay(700, withTiming(1, { duration: 500 }));
+
+    let soundObj: AudioPlayer | null = null;
+    let isMounted = true;
+    let loadTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const stopSound = () => {
+      clearTimeout(loadTimer);
+      if (soundObj) {
+        try { soundObj.pause(); soundObj.remove(); } catch {}
+        soundObj = null;
+      }
+    };
+
+    const startSound = (source: AudioSource) => {
+      const sound = createAudioPlayer(source);
+      sound.volume = 1.0;
+      sound.loop = true;
+      sound.play();
+      soundObj = sound;
+      return sound;
+    };
+
+    const playCrackers = () => {
+      if (!isMounted) return;
+      stopSound();
+      try { startSound(CRACKER_SOUND); } catch (err) { console.error('[WonScreen] Could not play cracker sound:', err); }
+    };
+
+    async function playFireworkSound() {
+      try {
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          allowsRecording: false,
+          shouldPlayInBackground: false,
+          shouldRouteThroughEarpiece: false,
+        });
+        if (!isMounted) return;
+
+        if (!festivalSoundUrl) { playCrackers(); return; }
+        const sound = startSound({ uri: festivalSoundUrl });
+        sound.addListener('playbackStatusUpdate', (status) => {
+          if (status.error && soundObj === sound) playCrackers();
+        });
+        loadTimer = setTimeout(() => { if (soundObj === sound && !sound.isLoaded) playCrackers(); }, SOUND_LOAD_TIMEOUT_MS);
+      } catch (err) {
+        console.error('[WonScreen] Could not play the gift sound:', err);
+        playCrackers();
+      }
+    }
+
+    playFireworkSound();
+
+    return () => {
+      isMounted = false;
+      stopSound();
+    };
   }, []);
 
   const podiumGlowStyle = useAnimatedStyle(() => ({ opacity: podiumGlow.value }));
@@ -221,7 +285,7 @@ const WonScreen = ({ giftResult, onClose }: any) => {
       <LinearGradient
         colors={['#FFF8E7', '#FFFFFF', '#FFF3D6']}
         locations={[0, 0.5, 1]}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
 
       {/* Fireworks — upper area, play once on entry */}
@@ -327,7 +391,7 @@ const LostScreen = ({ onClose }: any) => {
         <X size={18} color="#64748B" />
       </TouchableOpacity>
 
-      <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <View style={{ position: 'absolute', top: -40, left: -40, width: 200, height: 200, borderRadius: 100, backgroundColor: '#F8F9FA', opacity: 0.8 }} />
       </View>
 
@@ -352,7 +416,7 @@ const LostScreen = ({ onClose }: any) => {
 };
 
 // ─── Info Screen (already scanned / wrong QR / error) ────────────────────────
-const InfoScreen = ({ icon: Icon, iconColor, title, message, btnText, onPress, btnColor = '#1F2937' }: any) => (
+const InfoScreen = ({ icon: Icon, iconColor, title, message, btnText, onPress, btnColor = '#1F2937', secondText, onSecondPress }: any) => (
   <Animated.View entering={SlideInDown.duration(400).springify()} style={styles.resultCard}>
     <View style={{ alignItems: 'center', marginTop: 16, marginBottom: 8 }}>
       <Animated.View entering={BounceIn.delay(200)}>
@@ -365,6 +429,11 @@ const InfoScreen = ({ icon: Icon, iconColor, title, message, btnText, onPress, b
       <TouchableOpacity onPress={onPress} style={[styles.wonBtn, { backgroundColor: btnColor }]} activeOpacity={0.85}>
         <Text style={styles.wonBtnText}>{btnText}</Text>
       </TouchableOpacity>
+      {secondText && (
+        <TouchableOpacity onPress={onSecondPress} style={{ paddingVertical: 14, alignItems: 'center' }} activeOpacity={0.7}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: '#4B5563' }}>{secondText}</Text>
+        </TouchableOpacity>
+      )}
     </Animated.View>
   </Animated.View>
 );
@@ -372,10 +441,19 @@ const InfoScreen = ({ icon: Icon, iconColor, title, message, btnText, onPress, b
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function OfflineScanScreen() {
   const router = useRouter();
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, openAuthModal } = useAuth();
+  const festivalSoundUrl = resolveSoundUrl(useFestivalTheme()?.giftSound);
+
+  // downloaded while the customer fills in the form, so it starts at once on the won screen
+  useEffect(() => {
+    if (!festivalSoundUrl) return;
+    preload({ uri: festivalSoundUrl }).catch(() => {});
+    return () => { clearPreloadedSource({ uri: festivalSoundUrl }).catch(() => {}); };
+  }, [festivalSoundUrl]);
   const queryClient = useQueryClient();
   const [permission, requestPermission] = useCameraPermissions();
-  const [scanningStatus, setScanningStatus] = useState<'idle' | 'scanning' | 'won' | 'lost' | 'error' | 'already_scanned' | 'wrong_qr'>('idle');
+  const [scanningStatus, setScanningStatus] = useState<'idle' | 'scanning' | 'won' | 'lost' | 'error' | 'already_scanned' | 'wrong_qr' | 'amount_mismatch' | 'qr_retired'>('idle');
+  const [failDetail, setFailDetail] = useState('');
   const [giftResult, setGiftResult] = useState<any>(null);
   const [kuralDismissed, setKuralDismissed] = useState(false);
 
@@ -452,6 +530,10 @@ export default function OfflineScanScreen() {
     && (hasExistingProfileImage || !!capturedImage);
 
   const handleContinue = () => {
+    if (!user) { // a claim belongs to an account: sign in before scanning, the form stays filled in
+      openAuthModal();
+      return;
+    }
     if (!billNumber.trim()) {
       Alert.alert('Bill number required', 'Please enter the bill number before scanning.');
       return;
@@ -482,7 +564,7 @@ export default function OfflineScanScreen() {
         <TouchableOpacity onPress={requestPermission} style={{ backgroundColor: Y, padding: 14, borderRadius: 12, marginBottom: 12, paddingHorizontal: 32 }}>
           <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 15 }}>Grant Permission</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={() => goBack('/(tabs)')}>
           <Text style={{ color: '#6B7280', marginTop: 8 }}>Go Back</Text>
         </TouchableOpacity>
       </View>
@@ -515,21 +597,26 @@ export default function OfflineScanScreen() {
         if (res.status === 'won') { setGiftResult(res.gift); setScanningStatus('won'); }
         else if (res.status === 'lost') setScanningStatus('lost');
       } else {
-        resolveScanFailure(res.code, res.message);
+        resolveScanFailure(res);
       }
     } catch (err: any) {
       // Even on error, wait out the remaining time if it failed too quickly
       // (Simple delay here as fallback)
       await new Promise(resolve => setTimeout(resolve, 1000));
 
-      resolveScanFailure(err.response?.data?.code, err.response?.data?.message || err.message);
+      resolveScanFailure(err.response?.data ?? { message: err.message });
     }
   };
 
-  const resolveScanFailure = (code?: string, message?: string) => {
+  const resolveScanFailure = ({ code, message, reason, detail }: { code?: string; message?: string; reason?: string; detail?: string }) => {
     const msg = message || '';
     if (code === 'ALREADY_SCANNED' || msg.includes('already scanned')) {
       setScanningStatus('already_scanned');
+    } else if (detail && (reason === 'AMOUNT_MISMATCH' || reason === 'QR_RETIRED')) {
+      // a real shop QR, just not the one for this bill
+      setFailDetail(detail);
+      setKuralDismissed(true); // no "Your Gift is Ready" first
+      setScanningStatus(reason === 'AMOUNT_MISMATCH' ? 'amount_mismatch' : 'qr_retired');
     } else if (code === 'INVALID_QR' || msg.includes('Invalid QR code')) {
       setScanningStatus('wrong_qr');
     } else if (code === 'BILL_NUMBER_REQUIRED' || code === 'AMOUNT_REQUIRED' || code === 'PHOTO_REQUIRED') {
@@ -546,10 +633,10 @@ export default function OfflineScanScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <LinearGradient
         colors={['#FFF8E7', '#FFFFFF', '#FFF3D6']}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
 
-      <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+      <TouchableOpacity onPress={() => goBack('/(tabs)')} style={styles.backBtn}>
         <X size={20} color="#1F2937" />
       </TouchableOpacity>
 
@@ -682,7 +769,7 @@ export default function OfflineScanScreen() {
       {scanningStatus === 'idle' && detailsReady && (
         <View style={styles.cameraContainer}>
           <CameraView
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
             facing="back"
             onBarcodeScanned={handleBarcodeScanned}
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
@@ -710,10 +797,10 @@ export default function OfflineScanScreen() {
             onAwesome={() => setKuralDismissed(true)}
           />
         ) : scanningStatus === 'won' && giftResult ? (
-          <WonScreen giftResult={giftResult} onClose={() => router.back()} />
+          <WonScreen giftResult={giftResult} festivalSoundUrl={festivalSoundUrl} onClose={() => goBack('/(tabs)')} />
         ) : (
           <View style={styles.modalBg}>
-            {scanningStatus === 'lost'            && <LostScreen onClose={() => router.back()} />}
+            {scanningStatus === 'lost'            && <LostScreen onClose={() => goBack('/(tabs)')} />}
             {scanningStatus === 'already_scanned' && (
               <InfoScreen
                 icon={AlertCircle} iconColor="#F59E0B"
@@ -721,7 +808,29 @@ export default function OfflineScanScreen() {
                 message="You have already scanned for a gift today. Come back tomorrow for another chance!"
                 btnText="Got It"
                 btnColor="#F59E0B"
-                onPress={() => router.back()}
+                onPress={() => goBack('/(tabs)')}
+              />
+            )}
+            {scanningStatus === 'amount_mismatch' && (
+              <InfoScreen
+                icon={AlertCircle} iconColor="#F59E0B"
+                title="Wrong QR for This Bill"
+                message={failDetail}
+                btnText="Scan Again"
+                btnColor="#F59E0B"
+                onPress={() => setScanningStatus('idle')}
+                secondText="Change bill amount"
+                onSecondPress={() => { setDetailsReady(false); setScanningStatus('idle'); }}
+              />
+            )}
+            {scanningStatus === 'qr_retired' && (
+              <InfoScreen
+                icon={AlertCircle} iconColor="#F59E0B"
+                title="Old QR Code"
+                message={failDetail}
+                btnText="Scan Again"
+                btnColor="#F59E0B"
+                onPress={() => setScanningStatus('idle')}
               />
             )}
             {scanningStatus === 'wrong_qr' && (
@@ -785,7 +894,7 @@ const styles = StyleSheet.create({
   hero:            { width: '100%', aspectRatio: 2000 / 850 },
   heroImage:       { width: '100%', height: '100%' },
   cameraContainer: { flex: 1, position: 'relative' },
-  overlay:         { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center' },
+  overlay:         { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center' },
   scanTarget:      { width: width * 0.7, height: width * 0.7, backgroundColor: 'transparent', marginTop: -100 },
   corner:          { position: 'absolute', width: 44, height: 44, borderColor: Y },
   topLeft:         { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 20 },

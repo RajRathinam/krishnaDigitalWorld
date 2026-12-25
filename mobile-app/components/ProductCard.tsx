@@ -152,7 +152,7 @@ export default function ProductCard({ product, onPress, isCompact }: ProductCard
   return (
     <Pressable
       onPress={handlePress}
-      className={`bg-white rounded-xl border border-gray-200 p-3 mb-4 shadow-sm active:scale-95 flex flex-col ${isCompact ? 'w-[180px] mr-4' : 'w-[48%]'}`}
+      className={`bg-white rounded-xl border border-gray-200 p-3 mb-4 shadow-sm flex flex-col ${isCompact ? 'w-[180px] mr-4' : 'w-[48%]'}`}
     >
       {/* Wishlist Button (absolute top right) */}
       <TouchableOpacity 
@@ -199,7 +199,9 @@ export default function ProductCard({ product, onPress, isCompact }: ProductCard
       </View>
 
       {/* Content Container */}
-      <View className="flex-col flex-1 justify-between">
+      {/* grow (not flex-1): flex-1 sets flexBasis 0, which collapses inside the
+          auto-height card on new Yoga and lets price/button overflow the card */}
+      <View className="flex-col grow justify-between">
         <View>
           {/* Title */}
           <Text className="text-gray-900 font-medium text-sm leading-snug mb-1.5" numberOfLines={2} style={{ minHeight: 38 }}>

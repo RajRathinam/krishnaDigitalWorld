@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { goBack } from '@/services/navigation';
 import {
     View,
     Text,
@@ -174,7 +175,7 @@ export default function CheckoutScreen() {
     const { shopInfo } = useShopInfo();
     const { user } = useAuth();
 
-    const scrollViewRef = useRef<ScrollView>(null);
+    const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
     const [currentStep, setCurrentStep] = useState<'address' | 'delivery' | 'payment'>('address');
     const [selectedAddress, setSelectedAddress] = useState<string>('');
@@ -464,7 +465,7 @@ export default function CheckoutScreen() {
                             <Text className="text-white font-bold text-base font-body">Complete Profile Now</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
-                            onPress={() => router.back()}
+                            onPress={() => goBack('/cart')}
                             className="mt-4 py-2"
                         >
                             <Text className="text-gray-400 font-bold text-sm font-body">← Back to Cart</Text>
@@ -595,7 +596,7 @@ export default function CheckoutScreen() {
             {/* Stepper Header */}
             <View className="bg-white border-b border-gray-100 p-4">
                 <View className="flex-row items-center mb-4">
-                    <TouchableOpacity onPress={() => router.back()} className="mr-3 p-2 bg-gray-50 rounded-full">
+                    <TouchableOpacity onPress={() => goBack('/cart')} className="mr-3 p-2 bg-gray-50 rounded-full">
                         <ChevronLeft size={20} color="#111827" />
                     </TouchableOpacity>
                     <Text className="text-lg font-bold text-gray-900 font-heading">Checkout</Text>

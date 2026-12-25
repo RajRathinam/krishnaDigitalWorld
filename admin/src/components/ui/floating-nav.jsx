@@ -14,9 +14,8 @@ const FloatingNav = () => {
     const [isLoading, setIsLoading] = useState(false);
     // Get cart context
     const { cartCount, isLoading: cartLoading } = useCart(); // Add this
-    // Hide floating nav on admin routes
-    if (location.pathname.startsWith('/admin'))
-        return null;
+    // Hide floating nav on admin routes (TECH-002: the early return comes after ALL hooks, see below)
+    const hiddenOnAdmin = location.pathname.startsWith('/admin');
     const [active, setActive] = useState(0);
     const [indicatorStyle, setIndicatorStyle] = useState({ width: 0, left: 0 });
     const containerRef = useRef(null);
@@ -138,6 +137,9 @@ const FloatingNav = () => {
         window.addEventListener("resize", updateIndicator);
         return () => window.removeEventListener("resize", updateIndicator);
     }, [active]);
+    // TECH-002: hidden on admin routes - decided AFTER every hook has run (hooks must not be called conditionally)
+    if (hiddenOnAdmin)
+        return null;
     return (<div className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-3 pt-1 pointer-events-none">
       <nav ref={containerRef} className="relative flex items-center justify-around bg-card/95 backdrop-blur-md border border-border rounded-2xl shadow-lg py-2 pointer-events-auto">
         {items.map((item, index) => {

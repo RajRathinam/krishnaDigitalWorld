@@ -23,11 +23,12 @@ import {
   Video, // Add Video icon for advertisements
   PlayCircle, // Alternative icon
   Ticket, // Add Ticket icon for coupons
-  Gift // Add Gift icon
+  Gift, // Add Gift icon
+  BellRing,
+  X
 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { toast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { 
   DropdownMenu, 
@@ -37,75 +38,86 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
-import { useAuth } from "@/contexts/AuthContext";
-import { getImageUrl, getVideoUrl, formatDate } from "@/lib/utils";
+import { MAIN_MENU, MANAGEMENT_MENU } from "@/config/adminMenu";
 
 const sidebarVariants = {
   open: {
     width: "16rem",
+    x: 0,
   },
   closed: {
     width: "60px",
+    x: 0,
+  },
+  // Mobile drawer: always full width, slides in/out from the left
+  mobileOpen: {
+    width: "16rem",
+    x: 0,
+  },
+  mobileClosed: {
+    width: "16rem",
+    x: "-100%",
   },
 };
-const contentVariants = {
-  open: { display: "block", opacity: 1, x: 0 },
-  closed: { display: "none", opacity: 0, x: -10 },
-};
-
-export function AdminCollapsibleSidebar({ activeSection, showFooter = true, isCollapsed, toggleSidebar }) {
+export function AdminCollapsibleSidebar({ isCollapsed: isCollapsedProp, toggleSidebar, isMobile = false, mobileOpen = false, onMobileClose }) {
   const location = useLocation();
   const navigate = useNavigate();
 
+  // On mobile the drawer always shows labels; the desktop collapsed state is kept for when the screen is wide again
+  const isCollapsed = isMobile ? false : isCollapsedProp;
+  const animateState = isMobile ? (mobileOpen ? "mobileOpen" : "mobileClosed") : (isCollapsedProp ? "closed" : "open");
+
+  const goTo = (path) => {
+    navigate(path);
+    if (isMobile && onMobileClose) onMobileClose();
+  };
+
   // Use the real AuthContext
-  const { logout, user } = useAuth();
 
-  const menuItems = [
-    { id: "overview", title: "Dashboard", icon: LayoutDashboard, badge: null, path: "/overview" },
-    { id: "analytics", title: "Customer Analytics", icon: BarChart3, badge: null, path: "/analytics" },
-    { id: "products", title: "Products", icon: Package, badge: null, path: "/products" },
-    { id: "orders", title: "Orders", icon: ShoppingCart, badge: null, path: "/orders" },
-    { id: "user-coupons", title: "User Coupons", icon: Ticket, path: "/user-coupons" }, // New User Coupons item
-    { id: "birthdays", title: "Birthdays", icon: Cake, badge: null, path: "/birthdays" },
-  ];
-
-  const managementItems = [
-    { id: "brands", title: "Brands", icon: Tag, path: "/brands" },
-    { id: "categories", title: "Categories", icon: Blocks, path: "/categories" },
-    { id: "hero-slider", title: "Hero Slider", icon: ImageIcon, path: "/hero-slider" },
-    { id: "advertisements", title: "Advertisements", icon: Video, path: "/advertisements" }, // New Advertisement item
-    { id: "gifts", title: "Gifts", icon: Gift, path: "/gifts" }, // New Gift item
-    { id: "offline-claims", title: "Gift Claims", icon: Gift, path: "/offline-claims" },
-    { id: "settings", title: "Settings", icon: Settings, path: "/settings" },
-  ];
+  const menuItems = MAIN_MENU;
+  const managementItems = MANAGEMENT_MENU;
 
 
 
   return (
     <motion.div
-      className="sidebar fixed left-0 top-0 z-40 h-full shrink-0 border-r bg-card text-card-foreground shadow-sm"
+      className={cn(
+        "sidebar fixed left-0 top-0 h-full shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-lg",
+        isMobile ? "z-50 shadow-xl" : "z-40"
+      )}
       initial={false}
-      animate={isCollapsed ? "closed" : "open"}
+      animate={animateState}
+      aria-hidden={isMobile && !mobileOpen ? true : undefined}
+      inert={isMobile && !mobileOpen ? true : undefined}
       variants={sidebarVariants}
       transition={{ duration: 0.3, ease: "easeInOut" }}
     >
       <div className="flex h-full w-full flex-col">
         {/* Header Section */}
-        <div className="p-3 border-b flex items-center justify-between h-16">
+        <div className="p-3 border-b border-sidebar-border flex items-center justify-between h-16">
           <div className={cn("flex items-center gap-2 overflow-hidden transition-all", isCollapsed ? "w-0 opacity-0" : "w-auto opacity-100")}>
-            <div className="h-8 w-8 rounded bg-primary/10 flex items-center justify-center">
-              <span className="text-primary font-bold">SK</span>
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-gradient-to-br from-amber-300 to-amber-500 flex items-center justify-center shadow-md shadow-amber-500/20">
+              <span className="text-slate-900 font-extrabold text-sm">SK</span>
             </div>
-            <span className="font-bold whitespace-nowrap">Sri Krishna</span>
+            <div className="flex flex-col leading-tight">
+              <span className="font-bold whitespace-nowrap text-white">Sri Krishna</span>
+              <span className="text-[10px] uppercase tracking-widest text-sidebar-foreground/60 whitespace-nowrap">Admin Panel</span>
+            </div>
           </div>
-          <Button variant="ghost" size="icon" onClick={toggleSidebar} className="ml-auto h-8 w-8">
-            {isCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-          </Button>
+          {isMobile ? (
+            <Button variant="ghost" size="icon" onClick={onMobileClose} className="ml-auto h-8 w-8 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" aria-label="Close menu">
+              <X className="h-4 w-4" />
+            </Button>
+          ) : (
+            <Button variant="ghost" size="icon" onClick={toggleSidebar} className="ml-auto h-8 w-8 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+              {isCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </Button>
+          )}
         </div>
 
 
 
-        <Separator />
+        <Separator className="bg-sidebar-border" />
 
         <ScrollArea className="flex-1 py-3">
           <div className="space-y-1 px-3">
@@ -114,12 +126,12 @@ export function AdminCollapsibleSidebar({ activeSection, showFooter = true, isCo
                 key={item.id}
                 variant={location.pathname === item.path || (item.path !== "/" && location.pathname.startsWith(item.path)) ? "secondary" : "ghost"}
                 className={cn(
-                  "w-full justify-start overflow-hidden",
+                  "w-full justify-start overflow-hidden text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                   (location.pathname === item.path || (item.path !== "/" && location.pathname.startsWith(item.path))) && 
-                  "bg-primary/10 text-primary font-medium hover:bg-primary/15",
+                  "bg-sidebar-primary text-sidebar-primary-foreground font-medium shadow-md shadow-indigo-950/40 hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground",
                   isCollapsed ? "px-2 justify-center" : ""
                 )}
-                onClick={() => navigate(item.path)}
+                onClick={() => goTo(item.path)}
                 title={isCollapsed ? item.title : undefined}
               >
                 <item.icon className={cn("h-4 w-4", isCollapsed ? "mr-0" : "mr-2")} />
@@ -128,23 +140,23 @@ export function AdminCollapsibleSidebar({ activeSection, showFooter = true, isCo
             ))}
 
             {!isCollapsed && (
-              <div className="px-2 py-2 mt-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              <div className="px-2 py-2 mt-4 text-[11px] font-semibold text-sidebar-foreground/50 uppercase tracking-wider">
                 Management
               </div>
             )}
-            {isCollapsed && <Separator className="my-2" />}
+            {isCollapsed && <Separator className="my-2 bg-sidebar-border" />}
 
             {managementItems.map((item) => (
               <Button
                 key={item.id}
                 variant={location.pathname === item.path || location.pathname.startsWith(item.path) ? "secondary" : "ghost"}
                 className={cn(
-                  "w-full justify-start overflow-hidden",
+                  "w-full justify-start overflow-hidden text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                   (location.pathname === item.path || location.pathname.startsWith(item.path)) && 
-                  "bg-primary/10 text-primary font-medium hover:bg-primary/15",
+                  "bg-sidebar-primary text-sidebar-primary-foreground font-medium shadow-md shadow-indigo-950/40 hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground",
                   isCollapsed ? "px-2 justify-center" : ""
                 )}
-                onClick={() => navigate(item.path)}
+                onClick={() => goTo(item.path)}
                 title={isCollapsed ? item.title : undefined}
               >
                 <item.icon className={cn("h-4 w-4", isCollapsed ? "mr-0" : "mr-2")} />
@@ -155,15 +167,15 @@ export function AdminCollapsibleSidebar({ activeSection, showFooter = true, isCo
         </ScrollArea>
 
         {/* Footer */}
-        <div className="p-3 mt-auto border-t">
+        <div className="p-3 mt-auto border-t border-sidebar-border">
           {!isCollapsed ? (
-            <div className="text-xs text-center text-muted-foreground">
+            <div className="text-xs text-center text-sidebar-foreground/60">
               <p>Admin Panel v1.0.0</p>
               <p>&copy; 2024 Krishna Stores</p>
             </div>
           ) : (
             <div className="flex justify-center">
-              <Badge variant="outline" className="text-[10px]">v1.0</Badge>
+              <Badge variant="outline" className="text-[10px] border-sidebar-border text-sidebar-foreground/70">v1.0</Badge>
             </div>
           )}
         </div>

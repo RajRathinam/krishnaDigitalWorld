@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Plus, Trash2, Edit, ImageIcon, Loader2 } from "lucide-react";
+import { Plus, Trash2, Edit, ImageIcon, Loader2, Gift as GiftIcon, CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,9 +11,13 @@ import { useToast } from "@/hooks/use-toast";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import api from "@/lib/api";
 import { getImageUrl } from "@/lib/utils"; 
+import { cadreRange } from "@/lib/cadres";
+
+const isActiveGift = (g) => g?.status === true || g?.status === 1 || g?.status === "1" || g?.status === "true";
 
 export const GiftManagement = () => {
     const [gifts, setGifts] = useState([]);
+    const [cadres, setCadres] = useState([]); // admin > Gift Cadres & QR
     const [loading, setLoading] = useState(true);
     const [isDialogOpen, setIsDialogOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -21,6 +25,7 @@ export const GiftManagement = () => {
     const [editingId, setEditingId] = useState(null);
     const [searchTerm, setSearchTerm] = useState("");
     const [cadreFilter, setCadreFilter] = useState("All");
+    const [statusFilter, setStatusFilter] = useState("all"); // all | active | inactive
     const { toast } = useToast();
 
     // Form State
@@ -28,7 +33,7 @@ export const GiftManagement = () => {
         productName: "",
         productCode: "",
         status: true,
-        cadre: "Basic",
+        cadre: "",
     });
     const [selectedFile, setSelectedFile] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
@@ -38,7 +43,7 @@ export const GiftManagement = () => {
             productName: "",
             productCode: "",
             status: true,
-            cadre: "Basic",
+            cadre: cadres[0]?.code || "",
         });
         setSelectedFile(null);
         setPreviewUrl(null);
@@ -53,7 +58,8 @@ export const GiftManagement = () => {
     const fetchGifts = async () => {
         try {
             setLoading(true);
-            const res = await api.get("/gifts", { params: { t: Date.now() } });
+            const [res, cadreRes] = await Promise.all([api.get("/gifts", { params: { t: Date.now() } }), api.get("/gifts/cadres")]);
+            setCadres(cadreRes.data?.data || []);
             const data = res.data?.data || res.data || [];
             setGifts(Array.isArray(data) ? data : []);
         } catch (err) {
@@ -100,7 +106,7 @@ export const GiftManagement = () => {
             formData.append("productName", form.productName.trim());
             formData.append("productCode", form.productCode.trim());
             formData.append("status", form.status.toString());
-            formData.append("cadre", form.cadre);
+            if (form.cadre) formData.append("cadre", form.cadre);
 
             if (selectedFile) {
                 formData.append("image", selectedFile);
@@ -139,7 +145,7 @@ export const GiftManagement = () => {
             productName: gift.productName || "",
             productCode: gift.productCode || "",
             status: gift.status ?? true,
-            cadre: gift.cadre || "Basic",
+            cadre: gift.cadre || "",
         });
         setEditingId(gift.id);
         if (gift.image) {
@@ -152,8 +158,9 @@ export const GiftManagement = () => {
     const handleDelete = async (id) => {
         if (!confirm("Are you sure you want to delete this gift?")) return;
         try {
-            await api.delete(`/gifts/${id}`);
-            toast({ title: "Success", description: "Gift deleted successfully" });
+            const res = await api.delete(`/gifts/${id}`);
+            // FILE-005: a gift used in orders/claims is deactivated, not deleted - show what really happened
+            toast({ title: "Success", description: res?.data?.message || "Gift deleted successfully" });
             await fetchGifts();
         } catch (err) {
             toast({ 
@@ -174,41 +181,104 @@ export const GiftManagement = () => {
     };
 
     const filteredGifts = gifts.filter(gift => {
-        const matchesSearch = gift.productName.toLowerCase().includes(searchTerm.toLowerCase());
+        const q = searchTerm.trim().toLowerCase();
+        const matchesSearch = !q
+            || String(gift.productName || "").toLowerCase().includes(q)
+            || String(gift.productCode || "").toLowerCase().includes(q);
         const matchesCadre = cadreFilter === "All" || gift.cadre === cadreFilter;
-        return matchesSearch && matchesCadre;
+        const matchesStatus = statusFilter === "all" || (statusFilter === "active" ? isActiveGift(gift) : !isActiveGift(gift));
+        return matchesSearch && matchesCadre && matchesStatus;
     });
+
+    // Stats (all gifts, not the filtered list)
+    const activeCount = gifts.filter(isActiveGift).length;
+    const inactiveCount = gifts.length - activeCount;
+    // A scan in a cadre with no active gift ends as "lost", so these need attention
+    const cadresWithoutActive = cadres.filter((c) => !gifts.some((g) => isActiveGift(g) && g.cadre === c.code));
+    const cadreName = (code) => cadres.find((c) => c.code === code)?.name || code || "—";
+    const hasFilters = Boolean(searchTerm.trim()) || cadreFilter !== "All" || statusFilter !== "all";
+    const clearFilters = () => { setSearchTerm(""); setCadreFilter("All"); setStatusFilter("all"); };
+
+    const statCards = [
+        { key: "all", label: "Total Gifts", value: gifts.length, icon: GiftIcon, color: "text-blue-600", bg: "bg-blue-50" },
+        { key: "active", label: "Active", value: activeCount, icon: CheckCircle2, color: "text-green-600", bg: "bg-green-50" },
+        { key: "inactive", label: "Inactive", value: inactiveCount, icon: XCircle, color: "text-gray-500", bg: "bg-gray-100" },
+    ];
 
     return (
         <div className="space-y-6 animate-in fade-in duration-500">
+            {/* Stats: click a card to filter the list by status */}
+            <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
+                {statCards.map(({ key, label, value, icon: Icon, color, bg }) => (
+                    <Card
+                        key={key}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setStatusFilter(key)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setStatusFilter(key); } }}
+                        className={`cursor-pointer transition-shadow hover:shadow-md ${statusFilter === key ? "ring-2 ring-primary" : ""}`}
+                    >
+                        <CardContent className="p-4 flex items-center gap-3">
+                            <div className={`h-10 w-10 rounded-lg flex items-center justify-center ${bg}`}><Icon className={`h-5 w-5 ${color}`} /></div>
+                            <div>
+                                <p className="text-xs text-muted-foreground">{label}</p>
+                                <p className="text-2xl font-bold">{loading ? "-" : value}</p>
+                            </div>
+                        </CardContent>
+                    </Card>
+                ))}
+                <Card className={!loading && cadresWithoutActive.length ? "border-amber-300 bg-amber-50/50" : ""}>
+                    <CardContent className="p-4 flex items-center gap-3">
+                        <div className={`h-10 w-10 shrink-0 rounded-lg flex items-center justify-center ${cadresWithoutActive.length ? "bg-amber-100" : "bg-green-50"}`}>
+                            {cadresWithoutActive.length ? <AlertTriangle className="h-5 w-5 text-amber-600" /> : <CheckCircle2 className="h-5 w-5 text-green-600" />}
+                        </div>
+                        <div className="min-w-0">
+                            <p className="text-xs text-muted-foreground">Cadres with active gifts</p>
+                            <p className="text-2xl font-bold">{loading ? "-" : `${cadres.length - cadresWithoutActive.length}/${cadres.length}`}</p>
+                            {!loading && cadresWithoutActive.length > 0 && (
+                                <p className="text-[11px] text-amber-700 leading-tight" title="Customers scanning these counter QRs get no gift">
+                                    No gift: {cadresWithoutActive.map((c) => c.name).join(", ")}
+                                </p>
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
+            </div>
+
             <Card>
-                <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 pb-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-4 w-full justify-between">
+                <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center gap-4 w-full justify-between">
                         <div>
                             <CardTitle>Gifts Management</CardTitle>
-                            <CardDescription>Add and manage gifts</CardDescription>
+                            <CardDescription>
+                                {loading ? "Add and manage gifts" : `Showing ${filteredGifts.length} of ${gifts.length} gifts`}
+                            </CardDescription>
                         </div>
-                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto">
+                            <Select value={statusFilter} onValueChange={setStatusFilter}>
+                                <SelectTrigger className="flex-1 sm:flex-none sm:w-[130px]">
+                                    <SelectValue placeholder="Status" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All Status</SelectItem>
+                                    <SelectItem value="active">Active</SelectItem>
+                                    <SelectItem value="inactive">Inactive</SelectItem>
+                                </SelectContent>
+                            </Select>
                             <Select value={cadreFilter} onValueChange={setCadreFilter}>
-                                <SelectTrigger className="w-[140px]">
+                                <SelectTrigger className="flex-1 sm:flex-none sm:w-[140px]">
                                     <SelectValue placeholder="Filter Cadre" />
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="All">All Cadres</SelectItem>
-                                    <SelectItem value="Basic">Basic</SelectItem>
-                                    <SelectItem value="Economy">Economy</SelectItem>
-                                    <SelectItem value="Standard">Standard</SelectItem>
-                                    <SelectItem value="Premium">Premium</SelectItem>
-                                    <SelectItem value="Elite">Elite</SelectItem>
-                                    <SelectItem value="Luxury">Luxury</SelectItem>
-                                    <SelectItem value="Platinum">Platinum</SelectItem>
+                                    {cadres.map((c) => <SelectItem key={c.code} value={c.code}>{c.name}</SelectItem>)}
                                 </SelectContent>
                             </Select>
                             <Input
                                 placeholder="Search gifts..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full sm:w-[200px]"
+                                className="w-full sm:w-[200px] order-last sm:order-none"
                             />
                             <Button onClick={() => { resetForm(); setIsDialogOpen(true); }} className="shrink-0">
                                 <Plus className="h-4 w-4 mr-2" /> Add Gift
@@ -218,7 +288,7 @@ export const GiftManagement = () => {
                 </CardHeader>
                 <CardContent>
                     <div className="rounded-md border">
-                        <Table>
+                        <Table className="min-w-[800px]">
                             <TableHeader>
                                 <TableRow>
                                     <TableHead className="w-[80px]">Image</TableHead>
@@ -240,7 +310,12 @@ export const GiftManagement = () => {
                                 ) : filteredGifts.length === 0 ? (
                                     <TableRow>
                                         <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
-                                            {searchTerm ? "No gifts match your search." : "No gifts found. Click \"Add Gift\" to create one."}
+                                            {hasFilters ? (
+                                                <span>
+                                                    No gifts match these filters.{" "}
+                                                    <Button variant="link" className="h-auto p-0" onClick={clearFilters}>Clear filters</Button>
+                                                </span>
+                                            ) : "No gifts found. Click \"Add Gift\" to create one."}
                                         </TableCell>
                                     </TableRow>
                                 ) : (
@@ -275,14 +350,14 @@ export const GiftManagement = () => {
                                                 <span className="text-sm text-muted-foreground">{gift.productCode || "—"}</span>
                                             </TableCell>
                                             <TableCell>
-                                                <Badge variant="outline">{gift.cadre || 'Basic'}</Badge>
+                                                <Badge variant="outline">{cadreName(gift.cadre)}</Badge>
                                             </TableCell>
                                             <TableCell>
                                                 <Badge 
-                                                    variant={gift.status ? "default" : "secondary"} 
-                                                    className={gift.status ? "bg-green-600" : ""}
+                                                    variant={isActiveGift(gift) ? "default" : "secondary"} 
+                                                    className={isActiveGift(gift) ? "bg-green-600" : ""}
                                                 >
-                                                    {gift.status ? "Active" : "Inactive"}
+                                                    {isActiveGift(gift) ? "Active" : "Inactive"}
                                                 </Badge>
                                             </TableCell>
                                             <TableCell>
@@ -363,13 +438,7 @@ export const GiftManagement = () => {
                                     <SelectValue placeholder="Select a cadre" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="Basic">Basic (Up to ₹5K)</SelectItem>
-                                    <SelectItem value="Economy">Economy (₹5K - ₹10K)</SelectItem>
-                                    <SelectItem value="Standard">Standard (₹10K - ₹25K)</SelectItem>
-                                    <SelectItem value="Premium">Premium (₹25K - ₹50K)</SelectItem>
-                                    <SelectItem value="Elite">Elite (₹50K - ₹75K)</SelectItem>
-                                    <SelectItem value="Luxury">Luxury (₹75K - ₹1L)</SelectItem>
-                                    <SelectItem value="Platinum">Platinum (₹1L+)</SelectItem>
+                                    {cadres.map((c) => <SelectItem key={c.code} value={c.code}>{c.name} ({cadreRange(c)})</SelectItem>)}
                                 </SelectContent>
                             </Select>
                         </div>

@@ -336,46 +336,6 @@ const handleSubmit = async () => {
     setIsDialogOpen(true);
   };
 
-  const handleUpdateStatus = async (id, currentStatus) => {
-    try {
-      await api.patch(`/categories/${id}/status`, { isActive: !currentStatus });
-      toast({ 
-        title: "Success", 
-        description: `Category ${!currentStatus ? 'activated' : 'deactivated'} successfully` 
-      });
-      fetchCategories();
-    } catch (err) {
-      console.error("Failed to update category status", err);
-      toast({
-        title: "Error",
-        description: err.response?.data?.message || "Failed to update status",
-        variant: "destructive"
-      });
-    }
-  };
-
-  const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this category permanently? This cannot be undone.")) return;
-    try {
-      await api.delete(`/categories/${id}?hardDelete=true`);
-      toast({ 
-        title: "Success", 
-        description: "Category deleted permanently" 
-      });
-      fetchCategories();
-      if (editingId === id) {
-        resetForm();
-      }
-    } catch (err) {
-      console.error("Failed to delete category", err);
-      toast({
-        title: "Error",
-        description: err.response?.data?.message || "Failed to delete category",
-        variant: "destructive"
-      });
-    }
-  };
-
   const filteredCategories = categories.filter(category => 
     category.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     (category.description && category.description.toLowerCase().includes(searchTerm.toLowerCase())) ||
@@ -385,13 +345,13 @@ const handleSubmit = async () => {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       <Card>
-        <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 pb-4">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4 w-full justify-between">
+        <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-4 w-full justify-between">
             <div>
               <CardTitle>Category Management</CardTitle>
               <CardDescription>Add and manage product categories and subcategories with images</CardDescription>
             </div>
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex items-center gap-2 w-full lg:w-auto">
               <Input
                 placeholder="Search categories..."
                 value={searchTerm}
@@ -406,7 +366,7 @@ const handleSubmit = async () => {
         </CardHeader>
         <CardContent>
           <div className="rounded-md border">
-            <Table>
+            <Table className="min-w-[640px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[100px]">Image</TableHead>

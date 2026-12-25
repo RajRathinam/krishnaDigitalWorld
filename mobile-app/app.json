@@ -2,7 +2,7 @@
   "expo": {
     "name": "Sri Krishna Digital",
     "slug": "sri-krishna-digital",
-    "version": "2.0.0",
+    "version": "2.0.3",
     "orientation": "portrait",
     "icon": "./assets/images/skdw.png",
     "scheme": "mobileapp",
@@ -19,18 +19,15 @@
       }
     },
     "android": {
-      "usesCleartextTraffic": true,
+      "allowBackup": false,
       "package": "com.srikrishnadigital.app",
-      "versionCode": 4,
+      "versionCode": 7,
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/skdw.png",
         "backgroundColor": "#ffffff"
       },
-      "predictiveBackGestureEnabled": false,
-      "notification": {
-        "icon": "./assets/images/sk.png",
-        "color": "#FFC107"
-      }
+      "predictiveBackGestureEnabled": false
     },
     "web": {
       "bundler": "metro",
@@ -39,6 +36,14 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true
+          }
+        }
+      ],
       "expo-font",
       "expo-web-browser",
       [
@@ -57,6 +62,39 @@
           "color": "#FFC107",
           "defaultChannel": "default",
           "sounds": []
+        }
+      ],
+      "expo-secure-store",
+      "expo-image",
+      "expo-status-bar",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
+        }
+      ],
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": false,
+          "supportsPictureInPicture": false
+        }
+      ],
+      "expo-asset",
+      [
+        "expo-camera",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "microphonePermission": false
         }
       ]
     ],

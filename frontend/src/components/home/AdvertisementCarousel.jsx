@@ -9,7 +9,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   Dialog,
   DialogContent,
+  DialogTitle,
+  DialogDescription,
 } from '@/components/ui/dialog';
+import { VisuallyHidden } from '@radix-ui/react-visually-hidden';
 import api from '@/lib/api';
 import { getVideoUrl, getImageUrl } from '@/lib/utils';
 import { useInView } from 'react-intersection-observer';
@@ -475,6 +478,10 @@ export const AdvertisementCarousel = ({ position = 'homepage_middle' }) => {
     return (
       <Dialog open={popupOpen} onOpenChange={setPopupOpen}>
         <DialogContent className="sm:max-w-[580px] p-0 overflow-hidden border-0 bg-transparent shadow-2xl">
+          <VisuallyHidden>
+            <DialogTitle>{currentAd.title || "Advertisement"}</DialogTitle>
+            <DialogDescription>{currentAd.description || "Featured offer"}</DialogDescription>
+          </VisuallyHidden>
           <div className="rounded-2xl overflow-hidden bg-gray-950">
             {/* Media */}
             <div className="relative aspect-video">

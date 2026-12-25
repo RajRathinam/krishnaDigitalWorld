@@ -1,37 +1,42 @@
 /**
  * Index Page - E-Commerce Home Page
  *
+ * Section order:
+ *   Hero (banner carousel + deal / new-arrival tiles) → service strip →
+ *   categories → quick picks → deal of the day → best sellers →
+ *   [ad: middle] → featured grid → new arrivals → brands →
+ *   [ad: bottom] → showroom & help
+ *
  * Advertisements are rendered at their configured positions:
  *  • homepage_top    → Slim banner immediately below the Header
- *  • homepage_middle → Cinematic carousel between BestSellers and PromoBanners
- *  • homepage_bottom → Compact carousel between BrandShowcase and BundleOffers
- *  • sidebar         → Fixed floating card on the right edge (always visible)
- *  • popup           → Session-modal shown 2 s after page load (once per session)
+ *  • homepage_middle → Carousel after Best Sellers
+ *  • homepage_bottom → Carousel after the brand strip
+ *  • sidebar         → Fixed floating card on the right edge
+ *  • popup           → Session modal shown 2 s after page load (once per session)
  */
 
 import { useEffect } from "react";
 import AOS from "aos";
 import "aos/dist/aos.css";
 
-// Layout
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
-
-// Home sections
 import {
   HeroSlider,
+  TrustBadges,
   CategoryGrid,
+  SubcategorySlider,
   DealOfTheDay,
   BestSellers,
-  PromoBanners,
   ProductShowcase,
-  TrustBadges,
+  NewArrivals,
   BrandShowcase,
-  BundleOffers,
-  FeaturedProjects,
+  StoreVisit,
   AdvertisementCarousel,
 } from "@/components/home";
-import { SubcategorySlider } from "@/components/home";
+import FestivalHomeBanner from "@/components/festival/FestivalHomeBanner";
+
+const Reveal = ({ children }) => <div data-aos="fade-up">{children}</div>;
 
 const Index = () => {
   useEffect(() => {
@@ -39,89 +44,42 @@ const Index = () => {
       duration: 600,
       easing: "ease-out-cubic",
       once: true,
-      offset: 50,
-      disable: "mobile",
+      offset: 40,
+      disable: () => window.matchMedia("(prefers-reduced-motion: reduce)").matches || window.innerWidth < 768,
     });
   }, []);
 
   return (
     <div className="min-h-screen bg-background overflow-x-hidden w-full">
-      {/* ── Header ─────────────────────────────────────────────────────────── */}
       <Header />
-
-      {/* ── AD: homepage_top — slim dismissable banner below header ─────── */}
       <AdvertisementCarousel position="homepage_top" />
 
-      <main className="relative">
-        {/* ── Hero ────────────────────────────────────────────────────────── */}
+      <main className="relative pb-2">
         <HeroSlider />
+        <TrustBadges />
 
-        {/* ── Subcategory circles ─────────────────────────────────────────── */}
-        <div data-aos="fade-up">
-          <SubcategorySlider />
-        </div>
+        {/* festival banner (admin > Festival Themes): just above the categories, like the app */}
+        <FestivalHomeBanner />
 
-        {/* ── Categories ──────────────────────────────────────────────────── */}
-        <CategoryGrid />
+        <Reveal><CategoryGrid /></Reveal>
+        <Reveal><SubcategorySlider /></Reveal>
+        <Reveal><DealOfTheDay /></Reveal>
+        <Reveal><BestSellers /></Reveal>
 
-        {/* ── Deal of the Day ─────────────────────────────────────────────── */}
-        <div data-aos="fade-up">
-          <DealOfTheDay />
-        </div>
+        <Reveal><AdvertisementCarousel position="homepage_middle" /></Reveal>
 
-        {/* ── Best Sellers ────────────────────────────────────────────────── */}
-        <div data-aos="fade-up" data-aos-delay="100">
-          <BestSellers />
-        </div>
+        <Reveal><ProductShowcase /></Reveal>
+        <Reveal><NewArrivals /></Reveal>
+        <Reveal><BrandShowcase /></Reveal>
 
-        {/* ── AD: homepage_middle — cinematic video carousel ──────────────── */}
-        <div data-aos="fade-up" data-aos-delay="50">
-          <AdvertisementCarousel position="homepage_middle" />
-        </div>
+        <Reveal><AdvertisementCarousel position="homepage_bottom" /></Reveal>
 
-        {/* ── Promo Banners ───────────────────────────────────────────────── */}
-        <div data-aos="fade-up" data-aos-delay="100">
-          <PromoBanners />
-        </div>
-
-        {/* ── Product Showcase ────────────────────────────────────────────── */}
-        <div data-aos="fade-up" data-aos-delay="100">
-          <ProductShowcase />
-        </div>
-
-        {/* ── Featured Projects ───────────────────────────────────────────── */}
-        <div data-aos="fade-up" data-aos-delay="100">
-          <FeaturedProjects />
-        </div>
-
-        {/* ── Brand Showcase ──────────────────────────────────────────────── */}
-        <div data-aos="fade-up" data-aos-delay="100">
-          <BrandShowcase />
-        </div>
-
-        {/* ── AD: homepage_bottom — compact carousel before bundle offers ─── */}
-        <div data-aos="fade-up" data-aos-delay="50">
-          <AdvertisementCarousel position="homepage_bottom" />
-        </div>
-
-        {/* ── Bundle Offers ───────────────────────────────────────────────── */}
-        <div data-aos="fade-up" data-aos-delay="100">
-          <BundleOffers />
-        </div>
-
-        {/* ── Trust Badges ────────────────────────────────────────────────── */}
-        <div data-aos="fade-up" data-aos-delay="100">
-          <TrustBadges />
-        </div>
+        <Reveal><StoreVisit /></Reveal>
       </main>
 
-      {/* ── Footer ──────────────────────────────────────────────────────────── */}
       <Footer />
 
-      {/* ── AD: sidebar — fixed floating card, always visible ───────────── */}
       <AdvertisementCarousel position="sidebar" />
-
-      {/* ── AD: popup — session modal shown 2 s after load ──────────────── */}
       <AdvertisementCarousel position="popup" />
     </div>
   );

@@ -7,9 +7,7 @@ const API_BASE_URL = baseUrl;
 // Create axios instance for cart operations
 const createCartApi = () => {
     const api = axios.create({
-        baseURL: process.env.NODE_ENV === 'production'
-            ? API_BASE_URL
-            : API_BASE_URL,
+        baseURL: API_BASE_URL, // TECH-002: both branches were the same, and Vite has no 'process'
         headers: {
             'Content-Type': 'application/json',
         },

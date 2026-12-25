@@ -79,7 +79,7 @@ export const verifyOTP = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error during OTP verification',
-      error: error.message
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
     });
   }
 };
@@ -201,9 +201,9 @@ export const resendOTPController = async (req, res) => {
  * @route   POST /api/auth/logout
  * @access  Private
  */
-export const logout = (req, res) => {
+export const logout = async (req, res) => {
   try {
-    const result = logoutUser(res);
+    const result = await logoutUser(res, req.token);
     res.status(200).json(result);
   } catch (error) {
     console.error('Logout error:', error);

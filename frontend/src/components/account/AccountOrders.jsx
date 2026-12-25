@@ -39,7 +39,9 @@ const apiRequest = async (endpoint, options = {}) => {
   };
 };
 
-const api = { getOrders: () => apiRequest("/orders") };
+// LOG-017: orders are loaded 10 at a time ("Load more"), the server default page size
+const ORDERS_PAGE_SIZE = 10;
+const api = { getOrders: (page = 1) => apiRequest(`/orders?page=${page}&limit=${ORDERS_PAGE_SIZE}`) };
 
 const formatPrice = (price) =>
   new Intl.NumberFormat("en-IN", {
@@ -204,25 +206,35 @@ export default function AccountOrders() {
   const { user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     if (user) fetchOrders();
   }, [user]);
 
-  const fetchOrders = async () => {
-    setOrdersLoading(true);
+  const fetchOrders = async (pageToLoad = 1) => {
+    if (pageToLoad === 1) setOrdersLoading(true); else setLoadingMore(true);
     try {
-      const response = await api.getOrders();
+      const response = await api.getOrders(pageToLoad);
       if (response.success) {
         const raw = response.data;
-        setOrders(
-          Array.isArray(raw?.orders) ? raw.orders : Array.isArray(raw) ? raw : []
-        );
+        const list = Array.isArray(raw?.orders) ? raw.orders : Array.isArray(raw) ? raw : [];
+        setOrders((prev) => {
+          if (pageToLoad === 1) return list;
+          const seen = new Set(prev.map((o) => o.id));
+          return [...prev, ...list.filter((o) => !seen.has(o.id))];
+        });
+        setPage(pageToLoad);
+        const totalPages = raw?.pagination?.totalPages;
+        setHasMore(typeof totalPages === "number" ? pageToLoad < totalPages : list.length >= ORDERS_PAGE_SIZE);
       }
     } catch (err) {
       toast({ title: "Error", description: "Failed to load orders", variant: "destructive" });
     } finally {
       setOrdersLoading(false);
+      setLoadingMore(false);
     }
   };
 
@@ -296,9 +308,24 @@ export default function AccountOrders() {
           </Link>
         </motion.div>
       ) : (
-        orders.map((order, i) => (
-          <OrderCard key={order.id} order={order} index={i} />
-        ))
+        <>
+          {orders.map((order, i) => (
+            <OrderCard key={order.id} order={order} index={i} />
+          ))}
+          {hasMore && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => fetchOrders(page + 1)}
+                disabled={loadingMore}
+                className="px-5 py-2 rounded-lg border border-border text-sm font-semibold hover:bg-muted disabled:opacity-60 inline-flex items-center gap-2"
+              >
+                {loadingMore && <Loader2 className="h-4 w-4 animate-spin" />}
+                {loadingMore ? "Loading..." : "Load more orders"}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

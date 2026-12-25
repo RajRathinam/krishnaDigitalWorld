@@ -1,0 +1,56 @@
+# Frontend Documentation - KrishnaDigitalWorld (Customer Side)
+
+## 📂 Folder Structure
+```
+frontend/
+├── src/
+│   ├── components/     # Reusable UI components (layout, auth, product, etc.)
+│   ├── pages/          # Full page components (Home, Product, Cart, etc.)
+│   ├── contexts/       # Global state (Auth, Cart, ShopInfo)
+│   ├── hooks/          # Custom React hooks (useToast, etc.)
+│   ├── services/       # API service layer (Axios instances)
+│   ├── config/         # Base URL and environment settings
+│   ├── assets/         # Images, icons, and styles
+│   └── App.jsx         # Routing and Provider setup
+└── tailwind.config.js  # Styling configuration
+```
+
+## 🛣️ Routing (App.jsx)
+The application uses `react-router-dom` for navigation. Major routes include:
+- `/`: Home Page (`Index.jsx`)
+- `/products`: Product Listing (`ProductListing.jsx`)
+- `/product/:id`: Product Details (`ProductDetail.jsx`)
+- `/cart`: Shopping Cart (`Cart.jsx`)
+- `/checkout`: Checkout Page (Protected)
+- `/account`: User Dashboard (Protected)
+
+## 🧠 State Management (Contexts)
+- **AuthContext**: Manages user login status, token persistence (LocalStorage), and profile data. 
+  - Provides: `user`, `loading`, `loginWithOtp`, `logout`.
+- **CartContext**: Manages shopping cart items, counts, and totals. Syncs with backend API.
+  - Provides: `cartItems`, `cartCount`, `addToCart`, `removeFromCart`.
+- **ShopInfoContext**: Fetches and provides general shop settings (Logo, Contact, Social Links).
+
+## 🔌 API Integration
+All API calls are centralized in `src/services/api.js` using Axios.
+
+### Major API Connections
+| Component | API Called | Purpose |
+|-----------|------------|---------|
+| `Login.jsx` | `authApi.login` | Sends OTP to user's phone |
+| `Index.jsx` | `productApi.getFeatured` | Fetched featured products for home |
+| `ProductListing.jsx` | `productApi.getProducts` | Fetches products with filters/search |
+| `ProductDetail.jsx` | `productApi.getProduct` | Fetches single product by ID/Slug |
+| `Cart.jsx` | `cartApi.getCart` | Fetches current user's cart |
+| `Checkout.jsx` | `orderApi.createOrder` | Submits new order data |
+
+## 🎨 UI & Styling
+- **Shadcn UI**: Used for premium components like Dialogs, Toasts, and Inputs.
+- **Tailwind CSS**: Used for all layout and responsive design.
+- **Lucide React**: Icon library used across the site.
+
+## 🚀 Key Features
+- **OTP Authentication**: Password-less login for better security and user experience.
+- **Responsive Design**: Fully optimized for Mobile, Tablet, and Desktop.
+- **Dynamic Search**: Real-time filtering and keyword-based product search.
+- **EMI/Loan Support**: Integrated UI for displaying monthly installment options.

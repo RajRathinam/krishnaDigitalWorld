@@ -1,4 +1,5 @@
 import { Header } from "@/components/layout/Header";
+import FestivalCartOffer, { FestivalCartEmpty } from "@/components/festival/FestivalCartOffer";
 import { Footer } from "@/components/layout/Footer";
 import { toast } from "sonner";
 import { Minus, Plus, Trash2, ShieldCheck, Truck, ShoppingCart, Loader2 } from "lucide-react";
@@ -311,6 +312,7 @@ export default function Cart() {
       <div className="min-h-screen bg-background">
         <Header />
         <div className="container py-12 px-4 text-center">
+          <FestivalCartEmpty />
           <ShoppingCart className="w-16 h-16 mx-auto mb-4 text-muted-foreground" />
           <h1 className="text-2xl font-bold text-foreground mb-2">Your cart is empty</h1>
           <p className="text-muted-foreground mb-6">Looks like you haven't added anything yet.</p>
@@ -355,6 +357,9 @@ export default function Cart() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-6">
           {/* ── Cart Items ─────────────────────────────────────────────────── */}
           <div className="lg:col-span-8 space-y-3 md:space-y-4">
+            {/* Festival offer ticket (admin > Festival Themes) */}
+            <FestivalCartOffer subtotal={subtotal} />
+
             {cart.items.map((item, index) => {
               const key = itemKey(item);
               const isUpdating = updatingItems[key];

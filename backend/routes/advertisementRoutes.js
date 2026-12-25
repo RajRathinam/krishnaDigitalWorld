@@ -1,3 +1,4 @@
+import { auditAction } from '../utils/audit.js'; // TECH-005
 import express from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -14,8 +15,12 @@ import {
   incrementAdClicks,
   getActiveAdvertisements
 } from '../controllers/advertisementController.js';
-import { authenticate, requireAdmin,requireAdminOrSubadmin } from '../middleware/auth.js';
+import { adEventLimiter } from '../middleware/rateLimiter.js'; // SEC-019
+import { guardUploads } from '../utils/imageGuard.js'; // SEC-016
+import { authenticate, requireAdmin } from '../middleware/auth.js';
+import { requirePermission } from '../middleware/permissions.js'; // SEC-017
 import { fileFilter } from '../middleware/upload.js';
+import { uploadsSubdir } from '../config/uploadPaths.js'; // FILE-007
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,15 +28,8 @@ const __dirname = path.dirname(__filename);
 const router = express.Router();
 
 // Create uploads directory for ads videos
-const adsVideoDir = path.join(__dirname, '..', 'uploads', 'ads-videos');
-const adsThumbnailDir = path.join(__dirname, '..', 'uploads', 'ads-thumbnails');
-
-if (!fs.existsSync(adsVideoDir)) {
-  fs.mkdirSync(adsVideoDir, { recursive: true });
-}
-if (!fs.existsSync(adsThumbnailDir)) {
-  fs.mkdirSync(adsThumbnailDir, { recursive: true });
-}
+const adsVideoDir = uploadsSubdir('ads-videos'); // FILE-007
+const adsThumbnailDir = uploadsSubdir('ads-thumbnails');
 
 // Configure multer for video uploads
 const upload = multer({
@@ -42,7 +40,7 @@ const upload = multer({
       } else if (file.fieldname === 'thumbnail') {
         cb(null, adsThumbnailDir);
       } else {
-        cb(null, 'uploads/');
+        cb(null, uploadsSubdir()); // FILE-007: absolute uploads folder
       }
     },
     filename: (req, file, cb) => {
@@ -98,7 +96,7 @@ const handleUploadError = (err, req, res, next) => {
     if (err.code === 'LIMIT_FILE_SIZE') {
       return res.status(400).json({
         success: false,
-        message: 'File too large. Maximum size is 100MB for videos and 5MB for thumbnails.'
+        message: 'File too large. Maximum size is 100MB.' // FILE-008: the 5MB thumbnail limit was never enforced
       });
     }
     return res.status(400).json({
@@ -116,22 +114,22 @@ const handleUploadError = (err, req, res, next) => {
 
 // Public routes (for frontend display)
 router.get('/active', getActiveAdvertisements);
-router.patch('/:id/views', incrementAdViews);
+router.patch('/:id/views', adEventLimiter, incrementAdViews);
 // HEAD/GET probes (e.g. media stack) must not 404; counting stays PATCH-only to avoid double counts
 router.head('/:id/views', (req, res) => res.status(204).end());
 router.get('/:id/views', (req, res) => res.status(204).end());
-router.patch('/:id/clicks', incrementAdClicks);
+router.patch('/:id/clicks', adEventLimiter, incrementAdClicks);
 router.head('/:id/clicks', (req, res) => res.status(204).end());
 router.get('/:id/clicks', (req, res) => res.status(204).end());
 
 // Admin routes
-router.get('/', authenticate, requireAdminOrSubadmin, getAdvertisements);
-router.get('/:id', authenticate, requireAdminOrSubadmin, getAdvertisement);
+router.get('/', authenticate, requirePermission('catalog.manage'), getAdvertisements);
+router.get('/:id', authenticate, requirePermission('catalog.manage'), getAdvertisement);
 
 router.post(
   '/',
   authenticate,
-  requireAdminOrSubadmin,
+  requirePermission('catalog.manage'),
   (req, res, next) => {
     upload.fields([
       { name: 'video', maxCount: 1 },
@@ -141,16 +139,16 @@ router.post(
         console.error('Multer error:', err);
         return handleUploadError(err, req, res, next);
       }
-      next();
+      guardUploads({ videoFields: ['video'] })(req, res, next); // SEC-016: real video / image content only
     });
   },
-  createAdvertisement
+  auditAction('advertisement.create', { entity: 'Advertisement', idParam: 'id' }), createAdvertisement
 );
 
 router.put(
   '/:id',
   authenticate,
-  requireAdminOrSubadmin,
+  requirePermission('catalog.manage'),
   (req, res, next) => {
     upload.fields([
       { name: 'video', maxCount: 1 },
@@ -160,13 +158,13 @@ router.put(
         console.error('Multer error:', err);
         return handleUploadError(err, req, res, next);
       }
-      next();
+      guardUploads({ videoFields: ['video'] })(req, res, next); // SEC-016: real video / image content only
     });
   },
-  updateAdvertisement
+  auditAction('advertisement.update', { entity: 'Advertisement', idParam: 'id' }), updateAdvertisement
 );
 
-router.delete('/:id', authenticate, requireAdminOrSubadmin, deleteAdvertisement);
-router.patch('/:id/status', authenticate, requireAdminOrSubadmin, updateAdvertisementStatus);
+router.delete('/:id', authenticate, requirePermission('catalog.manage'), auditAction('advertisement.delete', { entity: 'Advertisement', idParam: 'id' }), deleteAdvertisement);
+router.patch('/:id/status', authenticate, requirePermission('catalog.manage'), auditAction('advertisement.status', { entity: 'Advertisement', idParam: 'id' }), updateAdvertisementStatus);
 
 export default router;

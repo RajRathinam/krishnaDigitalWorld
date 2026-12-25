@@ -11,9 +11,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { useState, useEffect } from "react";
 import api from "@/lib/api";
+import { ADMIN_PAGE_SIZE } from "@/lib/pagination";
 import { toast } from "@/hooks/use-toast";
 import { useNavigate } from "react-router-dom";
 import { getImageUrl } from "@/lib/utils";
+import { csvCell } from "@/lib/csv";
 
 // Page size options
 const PAGE_SIZE_OPTIONS = [15, 30, 45, 100];
@@ -44,7 +46,7 @@ export const CustomerAnalytics = () => {
   const fetchCustomerData = async () => {
     try {
       setLoading(true);
-      const limitParam = pageSize === "all" ? 999999 : pageSize;
+      const limitParam = pageSize === "all" ? ADMIN_PAGE_SIZE : pageSize; // PERF-001: server max per request
       // Use the customer analytics API endpoint with pagination params
       const response = await api.get(`/admin/users/analytics/customers?page=${currentPage}&limit=${limitParam}&search=${encodeURIComponent(searchTerm)}&status=${filterStatus}`);
 
@@ -136,8 +138,8 @@ export const CustomerAnalytics = () => {
 
       // Map customers to CSV rows
       const rows = filteredCustomers.map(customer => {
-        const safeName = `"${(customer.name || "Unknown").replace(/"/g, '""')}"`;
-        const safeEmail = `"${(customer.email || "").replace(/"/g, '""')}"`;
+        const safeName = customer.name || "Unknown";
+        const safeEmail = customer.email || "";
         const date = customer.joinDate ? new Date(customer.joinDate).toLocaleDateString() : "N/A";
         const dob = customer.dateOfBirth ? new Date(customer.dateOfBirth).toLocaleDateString() : "N/A";
 
@@ -153,7 +155,7 @@ export const CustomerAnalytics = () => {
           date,
           customer.isVerified ? "Yes" : "No",
           customer.isActive ? "Yes" : "No"
-        ].join(",");
+        ].map(csvCell).join(","); // SEC-024: every cell quoted/neutralised the same way
       });
 
       const csvString = [headers, ...rows].join("\n");
@@ -184,18 +186,6 @@ export const CustomerAnalytics = () => {
 
   const handleViewCustomer = (customerId) => {
     navigate(`/analytics/customers/${customerId}`);
-  };
-
-  const handleSendEmail = (customerEmail) => {
-    if (customerEmail && customerEmail !== "No email") {
-      window.location.href = `mailto:${customerEmail}`;
-    } else {
-      toast({
-        title: "Info",
-        description: "Customer doesn't have an email address",
-        variant: "default",
-      });
-    }
   };
 
   // Filter is now handled by the backend
@@ -300,14 +290,14 @@ export const CustomerAnalytics = () => {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {customerStats.map((stat) => (
           <Card key={stat.title}>
-            <CardContent className="p-6">
+            <CardContent className="p-4 sm:p-6">
               <div className="flex items-center gap-4">
                 <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${stat.color}`}>
                   <stat.icon className="h-6 w-6" />
                 </div>
                 <div>
                   <p className="text-sm text-muted-foreground">{stat.title}</p>
-                  <p className="text-2xl font-bold">{stat.value}</p>
+                  <p className="text-xl sm:text-2xl font-bold break-words">{stat.value}</p>
                 </div>
               </div>
             </CardContent>
@@ -319,11 +309,11 @@ export const CustomerAnalytics = () => {
       <Card>
         <CardHeader>
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <CardTitle>
+            <CardTitle className="text-lg sm:text-2xl">
               Customer List ({filteredCustomers.length} of {analyticsData.totalCustomers} total)
             </CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex flex-1 min-w-[300px] gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <div className="flex w-full sm:w-auto sm:flex-1 sm:min-w-[300px] gap-2">
                 <div className="relative flex-1">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
@@ -348,7 +338,7 @@ export const CustomerAnalytics = () => {
                 setFilterStatus(value);
                 setCurrentPage(1); // Reset to first page on filter change
               }}>
-                <SelectTrigger className="w-[150px]">
+                <SelectTrigger className="flex-1 sm:flex-none sm:w-[150px]">
                   <Filter className="h-4 w-4 mr-2" />
                   <SelectValue placeholder="Filter" />
                 </SelectTrigger>
@@ -363,7 +353,7 @@ export const CustomerAnalytics = () => {
                 value={pageSize.toString()}
                 onValueChange={handlePageSizeChange}
               >
-                <SelectTrigger className="w-[100px]">
+                <SelectTrigger className="w-[80px] sm:w-[100px]">
                   <SelectValue placeholder="15" />
                 </SelectTrigger>
                 <SelectContent>
@@ -520,21 +510,21 @@ export const CustomerAnalytics = () => {
 
               {/* Pagination */}
               {totalPages > 0 && (
-                <div className="flex items-center justify-between mt-6">
-                  <div className="text-sm text-muted-foreground">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-6">
+                  <div className="text-sm text-muted-foreground text-center sm:text-left">
                     Showing {pageSize === "all" ? 1 : Math.min((currentPage - 1) * pageSize + 1, pagination.total || 0)} to{" "}
                     {pageSize === "all" ? (pagination.total || filteredCustomers.length) : Math.min(currentPage * pageSize, pagination.total || filteredCustomers.length)} of{" "}
                     {pagination.total || filteredCustomers.length} customers
                   </div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center gap-1 sm:gap-2">
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => handlePageChange(currentPage - 1)}
                       disabled={currentPage === 1}
                     >
-                      <ChevronLeft className="h-4 w-4 mr-1" />
-                      Previous
+                      <ChevronLeft className="h-4 w-4 sm:mr-1" />
+                      <span className="hidden sm:inline">Previous</span>
                     </Button>
 
                     <div className="flex items-center gap-1">
@@ -570,8 +560,8 @@ export const CustomerAnalytics = () => {
                       onClick={() => handlePageChange(currentPage + 1)}
                       disabled={currentPage === totalPages}
                     >
-                      Next
-                      <ChevronRight className="h-4 w-4 ml-1" />
+                      <span className="hidden sm:inline">Next</span>
+                      <ChevronRight className="h-4 w-4 sm:ml-1" />
                     </Button>
                   </div>
                 </div>

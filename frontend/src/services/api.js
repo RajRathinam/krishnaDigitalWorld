@@ -310,6 +310,17 @@ export const shopInfoApi = {
         return response.data;
     }
 };
+// ============= Festival Theme API =============
+// The festival the admin switched on (admin > Festival Themes); null when there is none. Public, never needs sign-in.
+export const festivalApi = {
+    getActive: async () => {
+        const response = await api.get('/festival-theme');
+        const body = response.data;
+        // the response interceptor turns { data: null } into the whole body: only an object with an id is a theme
+        const theme = body?.data;
+        return theme && typeof theme === 'object' && theme.id ? theme : null;
+    }
+};
 // ============= Hero Slider API =============
 export const heroSliderApi = {
     getSliders: async () => {

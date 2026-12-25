@@ -1,4 +1,5 @@
 import React from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Pressable } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,6 +12,8 @@ import { useRouter } from 'expo-router';
 import Animated, { FadeIn, FadeInDown, FadeOut, Layout } from 'react-native-reanimated';
 import Skeleton from '@/components/Skeleton';
 import { API_BASE_URL } from '@/services/api';
+import FestivalCartOffer, { FestivalCartEmpty } from '@/components/festival/FestivalCartOffer';
+import { useFestivalTheme } from '@/contexts/FestivalThemeContext';
 
 const formatPrice = (price: number) =>
     `₹${Number(price).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
@@ -35,6 +38,7 @@ export default function CartScreen() {
     const { shopInfo } = useShopInfo();
     const { user } = useAuth();
     const router = useRouter();
+    const festival = useFestivalTheme('cart');
     const [localUpdating, setLocalUpdating] = React.useState<Record<string, 'inc' | 'dec' | null>>({});
 
     const subtotal = cart?.totalAmount || 0;
@@ -117,9 +121,11 @@ export default function CartScreen() {
                 <Header />
                 <View className="flex-1 justify-center items-center p-8">
                     <Animated.View entering={FadeInDown} className="items-center">
+                        {festival ? <FestivalCartEmpty /> : (
                         <View className="w-24 h-24 bg-yellow-50 rounded-full items-center justify-center mb-6">
                             <ShoppingCart size={48} color="#FFC107" />
                         </View>
+                        )}
                         <Text className="text-2xl font-bold text-gray-900 mb-2 font-heading">Your cart is empty</Text>
                         <Text className="text-gray-500 text-center mb-8 font-body">Looks like you haven't added anything to your cart yet.</Text>
                         <TouchableOpacity
@@ -142,7 +148,7 @@ export default function CartScreen() {
                 <View className="p-4">
                     <View className="flex-row justify-between items-center mb-4">
                         <View className="flex-row items-center">
-                            <TouchableOpacity onPress={() => router.back()} className="mr-3 p-2 bg-white rounded-full shadow-sm">
+                            <TouchableOpacity onPress={() => goBack('/(tabs)')} className="mr-3 p-2 bg-white rounded-full shadow-sm">
                                 <ChevronLeft size={20} color="#111827" />
                             </TouchableOpacity>
                             <Text className="text-xl font-bold text-gray-900 font-heading">Shopping Cart</Text>
@@ -160,6 +166,9 @@ export default function CartScreen() {
                             <Text className="text-red-500 font-bold text-xs font-body">Clear Cart</Text>
                         </TouchableOpacity>
                     </View>
+
+                    {/* Festival offer (admin > Festival Themes) */}
+                    <FestivalCartOffer subtotal={subtotal} />
 
                     {/* Cart Items */}
                     <View className="space-y-4">

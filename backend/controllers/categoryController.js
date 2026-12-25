@@ -1,7 +1,8 @@
+import { adminOnlyAction } from '../middleware/permissions.js'; // SEC-017
 // controllers/categoryController.js
 import { Category, Product } from '../models/index.js';
 import { generateSlug } from '../utils/slugGenerator.js';
-import { deleteImage } from '../middleware/upload.js';
+import { removeStoredFiles } from '../utils/fileCleanup.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -203,6 +204,9 @@ export const createCategory = async (req, res) => {
  * @access  Private (Admin)
  */
 export const updateCategory = async (req, res) => {
+  // FILE-003: replaced / orphaned image files are collected here and deleted only after category.update() succeeded
+  const staleFiles = [];
+  let updated = false;
   try {
     console.log('=== UPDATE CATEGORY REQUEST ===');
     console.log('Category ID:', req.params.id);
@@ -319,20 +323,11 @@ export const updateCategory = async (req, res) => {
       const file = req.files.categoryImage[0];
       console.log('Processing category image:', file.filename);
       
-      // Delete old image if exists
+      // Old image is removed after the update succeeds (FILE-003)
       if (category.image) {
-        const oldFilename = path.basename(category.image);
-        try {
-          const oldPath = path.join(__dirname, '..', 'uploads', 'categories', oldFilename);
-          if (fs.existsSync(oldPath)) {
-            fs.unlinkSync(oldPath);
-            console.log('Deleted old category image:', oldFilename);
-          }
-        } catch (err) {
-          console.error('Error deleting old category image:', err);
-        }
+        staleFiles.push(`/uploads/categories/${path.basename(category.image)}`);
       }
-      
+
       updateData.image = `/uploads/categories/${file.filename}`;
     }
     
@@ -411,24 +406,15 @@ export const updateCategory = async (req, res) => {
           console.log(`File: ${file.originalname} -> Subcategory: ${subcategoryName}`);
           
           if (subcategoryName) {
-            // Delete old image file if exists (from either existing or previously kept)
+            // Old image file is removed after the update succeeds (FILE-003)
             if (currentSubcategoryImages[subcategoryName]) {
               const oldImagePath = currentSubcategoryImages[subcategoryName];
-              // Only try to delete if it's a path (not a data URL)
+              // Only a stored path (not a data URL)
               if (typeof oldImagePath === 'string' && !oldImagePath.startsWith('data:')) {
-                const oldFilename = path.basename(oldImagePath);
-                try {
-                  const oldPath = path.join(__dirname, '..', 'uploads', 'subcategories', oldFilename);
-                  if (fs.existsSync(oldPath)) {
-                    fs.unlinkSync(oldPath);
-                    console.log('Deleted old subcategory image:', oldFilename);
-                  }
-                } catch (err) {
-                  console.error('Error deleting old subcategory image:', err);
-                }
+                staleFiles.push(`/uploads/subcategories/${path.basename(oldImagePath)}`);
               }
             }
-            
+
             // Add/update with new image path
             currentSubcategoryImages[subcategoryName] = `/uploads/subcategories/${file.filename}`;
           }
@@ -456,21 +442,12 @@ export const updateCategory = async (req, res) => {
       // Find images for subcategories that no longer exist
       Object.keys(currentSubcategoryImages).forEach(key => {
         if (!subcategoriesSet.has(key)) {
-          // Delete the image file
+          // Image file of a removed subcategory is deleted after the update succeeds (FILE-003)
           const imagePath = currentSubcategoryImages[key];
           if (imagePath && typeof imagePath === 'string' && !imagePath.startsWith('data:')) {
-            const filename = path.basename(imagePath);
-            try {
-              const filePath = path.join(__dirname, '..', 'uploads', 'subcategories', filename);
-              if (fs.existsSync(filePath)) {
-                fs.unlinkSync(filePath);
-                console.log('Deleted orphaned subcategory image:', filename);
-              }
-            } catch (err) {
-              console.error('Error deleting orphaned subcategory image:', err);
-            }
+            staleFiles.push(`/uploads/subcategories/${path.basename(imagePath)}`);
           }
-          
+
           // Remove from the object
           delete currentSubcategoryImages[key];
         }
@@ -502,6 +479,7 @@ export const updateCategory = async (req, res) => {
     
     // Check if there's anything to update
     if (Object.keys(updateData).length === 0) {
+      cleanupUploadedFiles(req);
       return res.status(400).json({
         success: false,
         message: 'No valid fields to update'
@@ -510,7 +488,13 @@ export const updateCategory = async (req, res) => {
     
     // Update the category
     await category.update(updateData);
+    updated = true;
     console.log('Category updated successfully');
+
+    // FILE-003: the record no longer points at these files; keep any that are still referenced by the new data
+    await removeStoredFiles(staleFiles, {
+      keep: [updateData.image, ...Object.values(updateData.subcategoryImages || {})]
+    });
     
     // Fetch the updated category
     const updatedCategory = await Category.findByPk(category.id);
@@ -522,9 +506,9 @@ export const updateCategory = async (req, res) => {
     });
     
   } catch (error) {
-    // Cleanup uploaded files on error
-    cleanupUploadedFiles(req);
-    
+    // Cleanup uploaded files on error (not when the update itself already succeeded)
+    if (!updated) cleanupUploadedFiles(req);
+
     console.error('=== UPDATE CATEGORY ERROR ===');
     console.error('Error name:', error.name);
     console.error('Error message:', error.message);
@@ -694,6 +678,8 @@ export const getCategory = async (req, res) => {
  * @access  Private (Admin)
  */
 export const deleteCategory = async (req, res) => {
+  // SEC-017: a permanent delete (?hardDelete=true) is admin-only; subadmins can deactivate
+  if (req.query.hardDelete === 'true' && !adminOnlyAction(req, res, 'Permanently deleting a category')) return;
   try {
     const category = await Category.findByPk(req.params.id);
     
@@ -731,19 +717,16 @@ export const deleteCategory = async (req, res) => {
     // Soft delete (deactivate) - DEFAULT BEHAVIOR
     // Only hard delete if explicitly requested AND no constraints
     if (req.query.hardDelete === 'true') {
-      // Delete category image if exists
-      if (category.image) {
-        const filename = path.basename(category.image);
-        try {
-          await deleteImage(filename);
-          console.log('✅ Deleted category image:', filename);
-        } catch (err) {
-          console.error('Error deleting image:', err);
-        }
-      }
-      
+      // FILE-006: remember every stored file of the category; they are removed after the delete succeeded
+      let subMap = category.subcategoryImages;
+      if (typeof subMap === 'string') { try { subMap = JSON.parse(subMap); } catch { subMap = null; } }
+      const subImages = subMap && typeof subMap === 'object' ? Object.values(subMap) : [];
+      const storedFiles = [category.image, ...subImages].filter((v) => typeof v === 'string' && v);
+
       // Hard delete from database
       await category.destroy();
+
+      await removeStoredFiles(storedFiles);
     } else {
       // Soft delete - just deactivate
       await category.update({ isActive: false });

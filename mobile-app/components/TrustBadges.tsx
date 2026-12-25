@@ -1,19 +1,8 @@
 import React from 'react';
-import { View, Text, StyleSheet, Dimensions, TouchableOpacity } from 'react-native';
-import { Truck, Shield, Headphones, RefreshCw, CreditCard, Award, Clock, ThumbsUp } from 'lucide-react-native';
+import { View, Text, StyleSheet } from 'react-native';
+import { Truck, Shield, Headphones, CreditCard, Award, ThumbsUp } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Animated, {
-    FadeInDown,
-    FadeInUp,
-    useAnimatedStyle,
-    withSpring,
-    useSharedValue,
-    withTiming,
-    interpolate,
-    Extrapolate
-} from 'react-native-reanimated';
-
-const { width } = Dimensions.get('window');
+import Animated, { FadeInUp } from 'react-native-reanimated';
 
 const badges = [
     {
@@ -78,17 +67,9 @@ const badges = [
     }
 ];
 
+// NOTE: NativeWind does not style expo-linear-gradient through className, so every
+// LinearGradient here is sized and shaped with the style prop.
 export const TrustBadges = () => {
-    const scaleValue = useSharedValue(1);
-
-    const handlePressIn = () => {
-        scaleValue.value = withTiming(0.95, { duration: 100 });
-    };
-
-    const handlePressOut = () => {
-        scaleValue.value = withTiming(1, { duration: 100 });
-    };
-
     return (
         <View className="px-5 py-4">
             {/* Section Header */}
@@ -107,18 +88,13 @@ export const TrustBadges = () => {
                     colors={['#FFC107', '#FFD54F']}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 0 }}
-                    className="h-1.5"
+                    style={{ height: 6 }}
                 />
 
                 <View className="p-5">
                     <View className="flex-row flex-wrap justify-between -mx-2">
-                        {badges.map((badge, index) => {
+                        {badges.map((badge) => {
                             const Icon = badge.icon;
-                            const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
-                            const animatedStyle = useAnimatedStyle(() => ({
-                                transform: [{ scale: scaleValue.value }]
-                            }));
-
                             return (
                                 <Animated.View
                                     key={badge.id}
@@ -126,39 +102,17 @@ export const TrustBadges = () => {
                                     style={{ width: '33.33%' }}
                                     className="items-center px-2 mb-5"
                                 >
-                                    <AnimatedTouchable
-                                        activeOpacity={0.8}
-                                        onPressIn={handlePressIn}
-                                        onPressOut={handlePressOut}
-                                        style={animatedStyle}
-                                    >
-                                        <View className="relative">
-                                            {/* Glow effect */}
-                                            <LinearGradient
-                                                colors={[badge.colors[0] + '20', badge.colors[1] + '20']}
-                                                start={{ x: 0, y: 0 }}
-                                                end={{ x: 1, y: 1 }}
-                                                className="absolute -inset-2 rounded-full opacity-50"
-                                            />
-
-                                            {/* Icon container with gradient */}
-                                            <LinearGradient
-                                                colors={badge.gradientColors as [string, string, ...string[]]}
-                                                start={{ x: 0, y: 0 }}
-                                                end={{ x: 1, y: 1 }}
-                                                className="w-14 h-14 rounded-2xl items-center justify-center shadow-lg"
-                                                style={{
-                                                    shadowColor: badge.gradientColors[0],
-                                                    shadowOffset: { width: 0, height: 4 },
-                                                    shadowOpacity: 0.3,
-                                                    shadowRadius: 8,
-                                                    elevation: 6,
-                                                }}
-                                            >
-                                                <Icon size={24} color="#FFF" strokeWidth={1.8} />
-                                            </LinearGradient>
-                                        </View>
-                                    </AnimatedTouchable>
+                                    {/* Soft tinted halo + gradient icon tile */}
+                                    <View style={[styles.iconHalo, { backgroundColor: badge.bgColor, borderColor: badge.colors[0] + '22' }]}>
+                                        <LinearGradient
+                                            colors={badge.gradientColors as [string, string, ...string[]]}
+                                            start={{ x: 0, y: 0 }}
+                                            end={{ x: 1, y: 1 }}
+                                            style={styles.iconTile}
+                                        >
+                                            <Icon size={24} color="#FFF" strokeWidth={2} />
+                                        </LinearGradient>
+                                    </View>
 
                                     <Text className="text-xs font-bold text-gray-800 text-center mt-2 tracking-tight">
                                         {badge.title}
@@ -182,18 +136,28 @@ export const TrustBadges = () => {
                         </View>
                     </View>
                 </View>
-
-                {/* Decorative bottom bar */}
-                <LinearGradient
-                    colors={['transparent', 'rgba(0,0,0,0.02)', 'transparent']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    className="h-1"
-                />
             </View>
         </View>
     );
 };
+
+const styles = StyleSheet.create({
+    iconHalo: {
+        width: 68,
+        height: 68,
+        borderRadius: 22,
+        borderWidth: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    iconTile: {
+        width: 50,
+        height: 50,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+});
 
 // Alternative: Carousel/Slider version for more compact display
 export const CompactTrustBadges = () => {
@@ -209,7 +173,7 @@ export const CompactTrustBadges = () => {
                                     colors={badge.gradientColors as [string, string, ...string[]]}
                                     start={{ x: 0, y: 0 }}
                                     end={{ x: 1, y: 1 }}
-                                    className="w-10 h-10 rounded-full items-center justify-center shadow-sm"
+                                    style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}
                                 >
                                     <Icon size={16} color="#FFF" />
                                 </LinearGradient>
@@ -250,7 +214,7 @@ export const ScrollableTrustBadges = () => {
                                 colors={item.gradientColors as [string, string, ...string[]]}
                                 start={{ x: 0, y: 0 }}
                                 end={{ x: 1, y: 1 }}
-                                className="w-12 h-12 rounded-xl items-center justify-center mb-2 shadow-sm"
+                                style={{ width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}
                             >
                                 <Icon size={22} color="#FFF" />
                             </LinearGradient>

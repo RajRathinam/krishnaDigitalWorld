@@ -1,311 +1,106 @@
 /**
- * DealOfTheDay Component
- * 
- * Displays time-limited deals and featured products with countdown timer.
- * Shows discounted products in a grid layout with special pricing.
- * 
- * Features:
- * - Countdown timer that resets daily at midnight
- * - Featured products grid
- * - Special pricing highlights
- * - Link to all deals page
- * - Loading states
- * - Error handling
- * 
- * @component
- * @returns {JSX.Element} Deal of the day component
+ * DealOfTheDay — charcoal band with a midnight countdown on the left and a
+ * scrolling row of today's deal products on the right.
  */
 
-import { Clock, Zap, ArrowRight, Sparkles } from "lucide-react";
-import { ProductCard } from "@/components/product/ProductCard";
 import { Link } from "react-router-dom";
-import { useEffect, useState, useCallback } from "react";
-import { toast } from '@/hooks/use-toast';
-import { SplitHeading } from "@/components/ui/split-heading";
+import { ArrowRight, ChevronLeft, ChevronRight, Zap } from "lucide-react";
+import { ProductCard } from "@/components/product/ProductCard";
 import { Skeleton } from "@/components/ui/skeleton";
-import { productApi } from '@/services/api';
+import { useHomeProducts } from "./useHomeData";
+import { useMidnightCountdown, pad2 } from "./useCountdown";
+import { useScroller } from "./useScroller";
 
-/**
- * Calculate time remaining until end of day (midnight)
- * @returns {{hours: number, minutes: number, seconds: number}} Time remaining object
- */
-const calculateTimeUntilMidnight = () => {
-    const now = new Date();
-    const endOfDay = new Date();
-    endOfDay.setHours(23, 59, 59, 999); // Set to 23:59:59.999
-
-    const diffMs = endOfDay.getTime() - now.getTime();
-
-    // If somehow we're past midnight (shouldn't happen), default to 24 hours
-    if (diffMs <= 0) {
-        return { hours: 23, minutes: 59, seconds: 59 };
-    }
-
-    const diffSeconds = Math.floor(diffMs / 1000);
-    const hours = Math.floor(diffSeconds / 3600);
-    const minutes = Math.floor((diffSeconds % 3600) / 60);
-    const seconds = diffSeconds % 60;
-
-    return { hours, minutes, seconds };
-};
-
-/**
- * Format time remaining for countdown display
- * @param {number} hours - Hours remaining
- * @param {number} minutes - Minutes remaining
- * @param {number} seconds - Seconds remaining
- * @returns {string} Formatted time string
- */
-const formatTime = (hours, minutes, seconds) => {
-    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-};
+function TimeBlock({ value, label }) {
+  return (
+    <div className="flex flex-col items-center">
+      <span className="flex w-12 h-12 md:w-16 md:h-16 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/10 font-heading text-xl md:text-3xl font-bold tabular-nums text-white">
+        {pad2(value)}
+      </span>
+      <span className="mt-1.5 text-[10px] uppercase tracking-[0.14em] text-white/50">{label}</span>
+    </div>
+  );
+}
 
 export function DealOfTheDay() {
-    const [dealProducts, setDealProducts] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [timeRemaining, setTimeRemaining] = useState(() => calculateTimeUntilMidnight());
+  const { items, loading } = useHomeProducts("deals");
+  const { hours, minutes, seconds } = useMidnightCountdown();
+  const { ref, prev, next } = useScroller();
 
-    /**
-     * Update the countdown timer
-     */
-    const updateTimer = useCallback(() => {
-        const now = new Date();
-        const currentHour = now.getHours();
-        const currentMinute = now.getMinutes();
-        const currentSecond = now.getSeconds();
+  if (!loading && items.length === 0) return null;
 
-        // Check if it's exactly midnight (or a few seconds after to handle delays)
-        if (currentHour === 0 && currentMinute === 0 && currentSecond <= 2) {
-            // Reset to 24 hours
-            setTimeRemaining({ hours: 23, minutes: 59, seconds: 59 });
-        } else {
-            // Calculate time until midnight
-            setTimeRemaining(calculateTimeUntilMidnight());
-        }
-    }, []);
+  return (
+    <section className="container py-8 md:py-12">
+      <div className="relative overflow-hidden rounded-3xl bg-primary">
+        <div className="pointer-events-none absolute -left-24 -top-24 w-72 h-72 rounded-full bg-accent/25 blur-3xl" aria-hidden="true" />
+        <div className="pointer-events-none absolute right-0 bottom-0 w-96 h-48 rounded-full bg-accent/10 blur-3xl" aria-hidden="true" />
 
-    /**
-     * Fetch featured/deal products
-     */
-    useEffect(() => {
-        let cancelled = false;
+        <div className="relative grid lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)] gap-6 lg:gap-8 p-5 md:p-8">
+          {/* Intro + countdown */}
+          <div className="flex flex-col">
+            <span className="self-start inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-accent-foreground">
+              <Zap className="w-3.5 h-3.5" /> Deal of the day
+            </span>
+            <h2 className="mt-3 font-heading text-2xl md:text-4xl font-bold leading-[1.05] text-white">
+              Today only.
+              <br />
+              <span className="text-accent">Ends at midnight.</span>
+            </h2>
+            <p className="mt-2 md:mt-3 text-sm text-white/60">Handpicked offers, refreshed every day.</p>
 
-        const fetchDealProducts = async () => {
-            try {
-                const response = await productApi.getDealOfTheDay(4);
-                const fetched = response.data || response.products || response.data?.data || response;
-
-                if (!cancelled) {
-                    setDealProducts(
-                        Array.isArray(fetched)
-                            ? fetched.slice(0, 4)
-                            : (fetched.data || fetched.products || []).slice(0, 4)
-                    );
-                }
-            } catch (err) {
-                console.error('Failed to load deal products', err);
-                if (!cancelled) {
-                    toast({
-                        title: "Error",
-                        description: err.response?.data?.message || err?.message || 'Failed to load deals',
-                        variant: "destructive"
-                    });
-                }
-            } finally {
-                if (!cancelled) {
-                    setLoading(false);
-                }
-            }
-        };
-
-        fetchDealProducts();
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
-    /**
-     * Countdown timer effect - resets daily at midnight
-     */
-    useEffect(() => {
-        // Initial calculation
-        updateTimer();
-
-        // Set up interval for countdown
-        const timer = setInterval(() => {
-            setTimeRemaining(prev => {
-                let { hours, minutes, seconds } = prev;
-
-                // Decrement seconds
-                if (seconds > 0) {
-                    seconds--;
-                } else if (minutes > 0) {
-                    minutes--;
-                    seconds = 59;
-                } else if (hours > 0) {
-                    hours--;
-                    minutes = 59;
-                    seconds = 59;
-                } else {
-                    // When countdown reaches 0, it's midnight
-                    // Force a recalculation to handle edge cases
-                    clearInterval(timer);
-                    setTimeout(() => {
-                        updateTimer();
-                        // Restart interval after reset
-                        const newTimer = setInterval(() => {
-                            setTimeRemaining(prev => {
-                                let { hours, minutes, seconds } = prev;
-
-                                if (seconds > 0) {
-                                    seconds--;
-                                } else if (minutes > 0) {
-                                    minutes--;
-                                    seconds = 59;
-                                } else if (hours > 0) {
-                                    hours--;
-                                    minutes = 59;
-                                    seconds = 59;
-                                }
-
-                                return { hours, minutes, seconds };
-                            });
-                        }, 1000);
-
-                        // Store timer reference if needed
-                        // This approach uses closure, so we don't need to store it
-                    }, 100);
-
-                    // Return 0 for now, will be updated by the setTimeout
-                    return { hours: 0, minutes: 0, seconds: 0 };
-                }
-
-                return { hours, minutes, seconds };
-            });
-        }, 1000);
-
-        return () => clearInterval(timer);
-    }, [updateTimer]);
-
-    /**
-     * Additional check every minute to ensure timer stays accurate
-     */
-    useEffect(() => {
-        const syncInterval = setInterval(() => {
-            updateTimer();
-        }, 60000); // Sync every minute to prevent drift
-
-        return () => clearInterval(syncInterval);
-    }, [updateTimer]);
-
-    /**
-     * Check for midnight reset on component mount and date changes
-     */
-    useEffect(() => {
-        // Check current date to handle page refresh scenarios
-        updateTimer();
-
-        // Set up a check for midnight
-        const now = new Date();
-        const msUntilMidnight = new Date(
-            now.getFullYear(),
-            now.getMonth(),
-            now.getDate() + 1, // Next day
-            0, 0, 0, 0 // Midnight
-        ).getTime() - now.getTime();
-
-        // Set timeout for midnight reset
-        const midnightTimeout = setTimeout(() => {
-            updateTimer();
-        }, msUntilMidnight);
-
-        return () => clearTimeout(midnightTimeout);
-    }, [updateTimer]);
-
-    return (
-        <section className="py-4 md:py-20 relative overflow-hidden bg-gradient-to-b from-background to-muted/30">
-            {/* Background Mesh */}
-            <div className="absolute inset-0 bg-gradient-to-br from-accent/5 via-transparent to-orange-500/5 pointer-events-none" />
-
-            <div className="container relative z-10 px-4 sm:px-6 lg:px-8">
-                {/* Section Header */}
-                <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 md:mb-12 gap-4">
-                    <div className="flex items-center gap-5">
-                        {/* Icon */}
-                        <div className="w-14 h-14 md:w-16 md:h-16 bg-gradient-to-br from-accent to-orange-600 rounded-2xl flex items-center justify-center shadow-lg shadow-accent/30 animate-pulse-slow">
-                            <Zap className="w-7 h-7 md:w-8 md:h-8 text-white" />
-                        </div>
-
-                        {/* Title and Countdown */}
-                        <div>
-                            <div className="flex items-center gap-2">
-                                <SplitHeading
-                                    text="Deal of the Day"
-                                    className="text-3xl md:text-4xl font-bold tracking-tight"
-                                />
-                                <Sparkles className="w-5 h-5 text-accent animate-bounce" />
-                            </div>
-
-                            {/* Countdown Timer */}
-                            <div className="flex items-center gap-2 mt-2 bg-red-100 dark:bg-red-900/30 px-3 py-1 rounded-full w-max">
-                                <Clock className="w-4 h-4 text-red-600 dark:text-red-400" />
-                                <span className="text-xs text-red-600 dark:text-red-400 font-bold  font-mono">
-                                    Ends in {formatTime(timeRemaining.hours, timeRemaining.minutes, timeRemaining.seconds)}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* View All Link - Desktop */}
-                    <Link
-                        to="/deals"
-                        className="hidden md:flex items-center gap-2 text-sm font-semibold text-accent hover:text-accent/80 transition-colors group bg-accent/10 px-4 py-2 rounded-full hover:bg-accent/20"
-                    >
-                        View All Deals
-                        <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                    </Link>
-                </div>
-
-                {/* Products Grid */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
-                    {loading ? (
-                        // Loading Skeletons
-                        Array.from({ length: 4 }).map((_, i) => (
-                            <div key={i} className="space-y-3">
-                                <Skeleton className="w-full aspect-[4/5] rounded-2xl" />
-                                <Skeleton className="h-4 w-3/4 rounded-full" />
-                                <Skeleton className="h-4 w-1/2 rounded-full" />
-                            </div>
-                        ))
-                    ) : dealProducts.length === 0 ? (
-                        // Empty State
-                        <div className="col-span-full flex flex-col items-center justify-center py-12">
-                            <p className="text-muted-foreground">No deals available at the moment.</p>
-                        </div>
-                    ) : (
-                        // Product Cards
-                        dealProducts.map((product) => (
-                            <div
-                                key={product.id}
-                                className="transform hover:-translate-y-2 transition-transform duration-300 h-full"
-                            >
-                                <ProductCard product={product} />
-                            </div>
-                        ))
-                    )}
-                </div>
-
-                {/* View All Link - Mobile */}
-                <div className="mt-4 md:mt-8 text-center md:hidden">
-                    <Link
-                        to="/deals"
-                        className="inline-flex items-center gap-2 text-sm font-semibold text-accent hover:text-accent/80 transition-colors"
-                    >
-                        View All Deals
-                        <ArrowRight className="w-4 h-4" />
-                    </Link>
-                </div>
+            <div className="mt-4 md:mt-5 flex items-start gap-2" role="timer" aria-label="Time left in today's deals">
+              <TimeBlock value={hours} label="Hrs" />
+              <span className="pt-2.5 md:pt-4 text-xl font-bold text-white/30">:</span>
+              <TimeBlock value={minutes} label="Min" />
+              <span className="pt-2.5 md:pt-4 text-xl font-bold text-white/30">:</span>
+              <TimeBlock value={seconds} label="Sec" />
             </div>
-        </section>
-    );
+
+            <div className="mt-5 lg:mt-auto flex items-center gap-2">
+              <Link
+                to="/deals"
+                className="group inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-primary transition-colors hover:bg-accent"
+              >
+                See all deals <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+              </Link>
+              <div className="hidden md:flex items-center gap-1.5 ml-auto lg:ml-2">
+                <button
+                  type="button"
+                  onClick={prev}
+                  aria-label="Scroll deals left"
+                  className="w-10 h-10 rounded-full border border-white/20 text-white flex items-center justify-center hover:bg-white hover:text-primary transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={next}
+                  aria-label="Scroll deals right"
+                  className="w-10 h-10 rounded-full border border-white/20 text-white flex items-center justify-center hover:bg-white hover:text-primary transition-colors"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Products */}
+          <div
+            ref={ref}
+            className="flex gap-3 md:gap-4 overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-smooth -mx-5 px-5 md:mx-0 md:px-0"
+          >
+            {loading
+              ? Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="shrink-0 w-[60%] sm:w-[40%] xl:w-[calc(25%-12px)] aspect-[3/4] rounded-xl bg-white/10" />
+                ))
+              : items.map((product, i) => (
+                  <div key={product.id ?? i} className="shrink-0 snap-start w-[60%] sm:w-[40%] md:w-[31%] xl:w-[calc(25%-12px)]">
+                    <ProductCard product={product} />
+                  </div>
+                ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
 }

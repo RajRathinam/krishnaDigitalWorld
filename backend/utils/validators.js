@@ -187,16 +187,9 @@ export const validateOrder = (data) => {
 
   if (!data.shippingAddress || typeof data.shippingAddress !== 'object') {
     errors.shippingAddress = 'Valid shipping address is required';
-  } else {
-    const { street, city, state, zipCode, country } = data.shippingAddress;
-    if (!street || !city || !state || !zipCode || !country) {
-      errors.shippingAddress = 'Complete shipping address is required';
-    }
   }
-
-  if (!data.orderItems || !Array.isArray(data.orderItems) || data.orderItems.length === 0) {
-    errors.orderItems = 'At least one order item is required';
-  }
+  // LOG-012: the address fields (and the delivery area) are validated by the controller, which gives specific messages.
+  // orderItems is no longer required here: the order is built from the server-side cart, the client list was ignored.
 
   if (data.paymentMethod && !['cod', 'card', 'upi'].includes(data.paymentMethod)) {
     errors.paymentMethod = 'Valid payment method is required';

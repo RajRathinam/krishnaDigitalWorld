@@ -34,7 +34,7 @@ export default function OrdersScreen() {
     const router = useRouter();
     const { data: ordersResponse, isLoading, refetch } = useQuery({
         queryKey: ['orders'],
-        queryFn: orderApi.getOrders,
+        queryFn: () => orderApi.getOrders(1),
     });
 
     const [refreshing, setRefreshing] = useState(false);
@@ -42,13 +42,40 @@ export default function OrdersScreen() {
     const onRefresh = useCallback(async () => {
         setRefreshing(true);
         try {
+            setExtraOrders([]);
+            setLoadedPage(1);
+            setLastTotalPages(null);
             await refetch();
         } finally {
             setRefreshing(false);
         }
     }, [refetch]);
 
-    const orders = ordersResponse?.data?.orders || ordersResponse?.data || ordersResponse || [];
+    // LOG-017: first page comes from the query, further pages are appended by "Load more"
+    const resp: any = ordersResponse;
+    const firstPage = resp?.data?.orders || resp?.data || resp || [];
+    const [extraOrders, setExtraOrders] = useState<any[]>([]);
+    const [loadedPage, setLoadedPage] = useState(1);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const totalPages = resp?.data?.pagination?.totalPages ?? 1;
+    const [lastTotalPages, setLastTotalPages] = useState<number | null>(null);
+    const hasMore = loadedPage < (lastTotalPages ?? totalPages);
+    const orders = [...(Array.isArray(firstPage) ? firstPage : []), ...extraOrders.filter((e) => !(Array.isArray(firstPage) ? firstPage : []).some((f: any) => f.id === e.id))];
+
+    const loadMore = async () => {
+        if (loadingMore || !hasMore) return;
+        setLoadingMore(true);
+        try {
+            const next = loadedPage + 1;
+            const res = await orderApi.getOrders(next);
+            const list = res?.data?.orders || [];
+            setExtraOrders((prev) => [...prev, ...list]);
+            setLoadedPage(next);
+            setLastTotalPages(res?.data?.pagination?.totalPages ?? next);
+        } finally {
+            setLoadingMore(false);
+        }
+    };
 
     if (isLoading) {
         return (
@@ -129,6 +156,17 @@ export default function OrdersScreen() {
                                 </View>
                             </TouchableOpacity>
                         ))
+                    )}
+                    {hasMore && orders.length > 0 && (
+                        <TouchableOpacity
+                            onPress={loadMore}
+                            disabled={loadingMore}
+                            className="bg-white border border-gray-200 rounded-xl py-3 items-center mb-6"
+                        >
+                            {loadingMore
+                                ? <ActivityIndicator size="small" color="#FFC107" />
+                                : <Text className="text-gray-900 font-bold">Load more orders</Text>}
+                        </TouchableOpacity>
                     )}
                 </View>
             </ScrollView>

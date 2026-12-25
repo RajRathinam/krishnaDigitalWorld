@@ -368,7 +368,8 @@ const CouponNotificationPopup = () => {
   const router    = useRouter();
 
   useEffect(() => {
-    if (user) fetchUnnotified();
+    // Store roles (customer, admin, subadmin) can all use the coupon APIs
+    if (user && ['customer', 'admin', 'subadmin'].includes(user.role)) fetchUnnotified();
   }, [user]);
 
   const fetchUnnotified = async () => {
@@ -544,7 +545,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   orbitContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     alignItems: 'center',
     top: -SCREEN_HEIGHT * 0.25,
@@ -730,7 +731,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   scratchSurface: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 2,
   },
   gridContainer: {
@@ -748,7 +749,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.1)',
   },
   scratchNotice: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     alignItems: 'center',
   },

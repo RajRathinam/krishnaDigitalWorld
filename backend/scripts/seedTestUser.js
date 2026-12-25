@@ -13,8 +13,8 @@ import { sequelize } from '../models/index.js';
     
     if (result.success) {
       console.log('✅ Test user seeded successfully!');
-      console.log('📱 Phone:', '1234567890');
-      console.log('🔑 OTP:', '123456');
+      console.log('📱 Phone:', process.env.REVIEW_ACCOUNT_PHONE || '(REVIEW_ACCOUNT_PHONE not set)');
+      console.log('🔑 OTP: the REVIEW_ACCOUNT_OTP value in .env');
       console.log('👤 Name:', result.user?.name || 'Test User');
       console.log('🎁 Welcome coupon created');
     } else {

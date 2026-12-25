@@ -1,5 +1,6 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { tokenStorage } from './secureStorage';
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://192.168.0.105:5000';
 const API_URL = `${API_BASE_URL}/api`;
@@ -95,7 +96,7 @@ publicApi.interceptors.response.use(
 
 api.interceptors.request.use(
   async (config) => {
-    const token = await AsyncStorage.getItem('authToken');
+    const token = await tokenStorage.get(); // SEC-022: secure storage
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -123,7 +124,7 @@ api.interceptors.response.use(
         url.includes('/auth/verify-login') ||
         url.includes('/auth/resend-otp');
       if (!isPublicAuth) {
-        await AsyncStorage.removeItem('authToken');
+        await tokenStorage.remove();
         await AsyncStorage.removeItem('user');
       }
     }
@@ -142,7 +143,7 @@ export const authApi = {
   verifyRegistrationOtp: async (phone, otp) => {
     const data = await publicPostJson('/auth/verify-otp', { phone, otp, purpose: 'register' });
     if (data.success && data.data) {
-      await AsyncStorage.setItem('authToken', data.data.token);
+      await tokenStorage.set(data.data.token);
       await AsyncStorage.setItem('user', JSON.stringify(data.data.user));
     }
     return data;
@@ -153,7 +154,7 @@ export const authApi = {
   verifyOtp: async (phone, otp) => {
     const data = await publicPostJson('/auth/verify-login', { phone, otp, purpose: 'login' });
     if (data.success && data.data) {
-      await AsyncStorage.setItem('authToken', data.data.token);
+      await tokenStorage.set(data.data.token);
       await AsyncStorage.setItem('user', JSON.stringify(data.data.user));
     }
     return data;
@@ -186,7 +187,13 @@ export const authApi = {
     return response.data;
   },
   logout: async () => {
-    await AsyncStorage.removeItem('authToken');
+    // SEC-011: tell the server to end THIS session first (best effort - being offline must not block logging out here)
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // ignore: the local sign-out below always happens
+    }
+    await tokenStorage.remove();
     await AsyncStorage.removeItem('user');
   },
 };
@@ -263,8 +270,9 @@ export const heroSliderApi = {
 };
 
 export const orderApi = {
-  getOrders: async () => {
-    const response = await api.get('/orders');
+  // LOG-017: paged (10 per page); the screen loads further pages with "Load more"
+  getOrders: async (page = 1, limit = 10) => {
+    const response = await api.get('/orders', { params: { page, limit } });
     return response.data;
   },
   getOrderDetails: async (id) => {
@@ -315,6 +323,14 @@ export const shopInfoApi = {
   getShopInfo: async () => {
     const response = await publicApi.get('/shop-info');
     return response.data;
+  },
+};
+
+// Festival theme of the app (admin > Festival Themes). null when no festival is on today.
+export const festivalApi = {
+  getActive: async () => {
+    const response = await publicApi.get('/festival-theme');
+    return response.data?.data ?? null;
   },
 };
 

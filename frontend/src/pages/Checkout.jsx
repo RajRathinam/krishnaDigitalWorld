@@ -366,6 +366,7 @@ export default function Checkout() {
   useEffect(() => { if (user) checkProfileAndLoadAddresses(); }, [user]);
 
   const fetchCart = async () => {
+    if (!localStorage.getItem("authToken")) return; // guests have no cart; the request would only 401
     try {
       const res = await api.get("/cart");
       if (res.data.success) setCart(res.data.data);

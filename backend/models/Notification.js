@@ -12,7 +12,7 @@ const Notification = sequelize.define('Notification', {
     allowNull: false
   },
   type: {
-    type: DataTypes.ENUM('order_shipped', 'order_delivered', 'order_status', 'coupon'),
+    type: DataTypes.ENUM('order_shipped', 'order_delivered', 'order_status', 'coupon', 'custom'),
     allowNull: false
   },
   title: {
@@ -34,7 +34,11 @@ const Notification = sequelize.define('Notification', {
   }
 }, {
   tableName: 'notifications',
-  timestamps: true
+  timestamps: true,
+  // PERF-008: indexes for the frequent filters and sorts (the same ones scripts/db008_add_indexes.js adds to an existing database)
+  indexes: [
+    { name: 'idx_notifications_user_read', fields: ['user_id', 'is_read'] }
+  ]
 });
 
 export default Notification;

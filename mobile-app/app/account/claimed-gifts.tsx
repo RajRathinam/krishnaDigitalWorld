@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Modal } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronRight, Gift, Store, ShoppingBag, X } from 'lucide-react-native';
 import Header from '@/components/Header';
-import { useNavigation } from 'expo-router';
 import { giftApi, API_BASE_URL } from '@/services/api';
 
 const getImageUrl = (url?: string) => {
@@ -76,7 +76,6 @@ function GiftDetailModal({ item, onClose }: { item: any; onClose: () => void }) 
 }
 
 export default function ClaimedGiftsScreen() {
-  const navigation = useNavigation();
   const [claims, setClaims] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<any>(null);
@@ -99,7 +98,7 @@ export default function ClaimedGiftsScreen() {
     <SafeAreaView className="flex-1 bg-gray-50" edges={['left', 'right', 'bottom']}>
       <Header />
       <View className="flex-row items-center p-4 pb-0 mb-2">
-        <TouchableOpacity onPress={() => navigation.goBack()} className="mr-4 p-2 bg-white rounded-full shadow-sm">
+        <TouchableOpacity onPress={() => goBack('/(tabs)/account')} className="mr-4 p-2 bg-white rounded-full shadow-sm">
           <ChevronLeft size={20} color="#111827" />
         </TouchableOpacity>
         <Text className="text-xl font-bold text-gray-900">Claimed Gifts</Text>

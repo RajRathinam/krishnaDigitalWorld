@@ -84,6 +84,7 @@ const PAYMENT_STATUS_CONFIG: any = {
   paid:     { label: "Paid",     color: "#10B981", bg: "#ECFDF5" },
   failed:   { label: "Failed",   color: "#EF4444", bg: "#FEF2F2" },
   refunded: { label: "Refunded", color: Y,         bg: YL        },
+  refund_pending: { label: "Refund pending", color: "#F97316", bg: "#FFF7ED" },
 };
 
 const TRACK_STEPS = ["pending", "processing", "shipped", "delivered"];
@@ -360,7 +361,7 @@ function GiftPopup({ order, onClose, onAwesome }: any) {
           onStartShouldSetResponder={() => true}
         >
           {/* Background blobs */}
-          <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
             <View style={{ position: 'absolute', top: -60, left: -60, width: 220, height: 220, borderRadius: 110, backgroundColor: '#FFF5F5', opacity: 0.9 }} />
             <View style={{ position: 'absolute', top: -40, right: -70, width: 260, height: 260, borderRadius: 130, backgroundColor: '#FFFBEB', opacity: 0.9 }} />
             <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 120, backgroundColor: '#FFF7ED', opacity: 0.6 }} />
@@ -521,7 +522,10 @@ export default function OrderDetailScreen() {
   }
 
   const orderStatus   = order.orderStatus?.toLowerCase()   || "pending";
-  const paymentStatus = order.paymentStatus?.toLowerCase() || "pending";
+  // LOG-005: a cancelled order whose payment is still "paid" is waiting for its refund
+  const paymentStatus = orderStatus === "cancelled" && order.paymentStatus?.toLowerCase() === "paid"
+    ? "refund_pending"
+    : (order.paymentStatus?.toLowerCase() || "pending");
   const statusCfg     = STATUS_CONFIG[orderStatus]         || STATUS_CONFIG.pending;
   const paymentCfg    = PAYMENT_STATUS_CONFIG[paymentStatus] || PAYMENT_STATUS_CONFIG.pending;
 

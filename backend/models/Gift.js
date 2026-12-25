@@ -24,7 +24,7 @@ const Gift = sequelize.define('Gift', {
     defaultValue: true
   },
   cadre: {
-    type: DataTypes.ENUM('Basic', 'Economy', 'Standard', 'Premium', 'Elite', 'Luxury', 'Platinum'),
+    type: DataTypes.STRING(40), // gift_cadres.code
     defaultValue: 'Basic'
   }
 }, {

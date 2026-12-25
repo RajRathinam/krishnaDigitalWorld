@@ -1,5 +1,6 @@
 import { Cart, Product, User, ShopInfo, sequelize } from '../models/index.js';
 import { getTotalStock } from '../utils/helpers.js';
+import { parseCartItems, orderingDisabled } from '../utils/orderBuilder.js';
 
 // Add these helper functions at the top of the file:
 
@@ -50,6 +51,26 @@ const parseColorsAndImages = (product) => {
 };
 
 /**
+ * LOG-026: get the customer's cart or create it. The oldest cart always wins when duplicates exist, and when two first requests
+ * race (both find nothing and both create) the unique index added by scripts/db005_add_constraints.js makes the second create
+ * fail - it then reads the cart the first one made instead of failing or creating a second cart.
+ */
+const findOrCreateCart = async (userId, transaction) => {
+  const find = () => Cart.findOne({ where: { userId }, transaction, order: [['id', 'ASC']] });
+  const existing = await find();
+  if (existing) return existing;
+  try {
+    return await Cart.create({ userId, items: [], totalAmount: 0 }, { transaction });
+  } catch (error) {
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      const created = await find();
+      if (created) return created;
+    }
+    throw error;
+  }
+};
+
+/**
  * @desc    Get user's cart
  * @route   GET /api/cart
  * @access  Private (Customer)
@@ -66,15 +87,12 @@ export const getCart = async (req, res) => {
           as: 'user',
           attributes: ['id', 'name', 'slug']
         }
-      ]
+      ],
+      order: [['id', 'ASC']]
     });
 
     if (!cart) {
-      const newCart = await Cart.create({
-        userId,
-        items: [],
-        totalAmount: 0
-      });
+      const newCart = await findOrCreateCart(userId);
 
       return res.status(200).json({
         success: true,
@@ -83,30 +101,25 @@ export const getCart = async (req, res) => {
     }
 
     // Parse items if they're stored as JSON string
-    let items = [];
-    if (cart.items) {
-      if (Array.isArray(cart.items)) {
-        items = [...cart.items];
-      } else if (typeof cart.items === 'string') {
-        try {
-          items = JSON.parse(cart.items);
-          if (!Array.isArray(items)) items = [];
-        } catch (error) {
-          console.error('Error parsing cart items:', error);
-          items = [];
-        }
-      }
-    }
+    let items = [...parseCartItems(cart.items)]; // TECH-004: shared parser (copy, safe to mutate)
 
     // Enrich cart items with product details
-    const enrichedItems = await Promise.all(
-      items.map(async (item) => {
-        const product = await Product.findByPk(item.productId, {
+    // PERF-007: all products of the cart are loaded with ONE query (was one query per cart line)
+    const productIds = [...new Set(items.map((i) => i && i.productId).filter((id) => id !== undefined && id !== null))];
+    const cartProducts = productIds.length
+      ? await Product.findAll({
+          where: { id: productIds },
           attributes: [
             'id', 'name', 'slug', 'price', 'discountPrice',
             'images', 'colorsAndImages', 'availability', 'stock', 'isActive'
           ]
-        });
+        })
+      : [];
+    const productById = new Map(cartProducts.map((p) => [String(p.id), p]));
+
+    const enrichedItems = await Promise.all(
+      items.map(async (item) => {
+        const product = productById.get(String(item.productId)) || null;
 
         if (!product) {
           return {
@@ -231,7 +244,7 @@ export const addToCart = async (req, res) => {
 
     // Check if Add to Cart is enabled by shop
     const shopInfo = await ShopInfo.findOne({ where: { isActive: true }, transaction });
-    if (shopInfo && (shopInfo.enable_add_to_cart_btn === false || shopInfo.enable_add_to_cart_btn === 0 || shopInfo.enable_add_to_cart_btn === '0')) {
+    if (orderingDisabled(shopInfo)) {
       await transaction.rollback();
       return res.status(400).json({
         success: false,
@@ -312,35 +325,10 @@ export const addToCart = async (req, res) => {
     }
 
     // Get or create cart
-    let cart = await Cart.findOne({
-      where: { userId },
-      transaction,
-      raw: false
-    });
-
-    if (!cart) {
-      cart = await Cart.create({
-        userId,
-        items: [],
-        totalAmount: 0
-      }, { transaction, raw: false });
-    }
+    const cart = await findOrCreateCart(userId, transaction);
 
     // Parse items
-    let items = [];
-    if (cart.items) {
-      if (Array.isArray(cart.items)) {
-        items = [...cart.items];
-      } else if (typeof cart.items === 'string') {
-        try {
-          items = JSON.parse(cart.items);
-          if (!Array.isArray(items)) items = [];
-        } catch (error) {
-          console.error('Error parsing cart items:', error);
-          items = [];
-        }
-      }
-    }
+    let items = [...parseCartItems(cart.items)]; // TECH-004: shared parser (copy, safe to mutate)
 
     // Check if item already exists to calculate total requested quantity
     const existingItemIndex = items.findIndex(item => {
@@ -427,7 +415,7 @@ export const addToCart = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error while adding item to cart',
-      error: error.message
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
     });
   }
 };
@@ -460,7 +448,8 @@ export const updateCartItem = async (req, res) => {
     const cart = await Cart.findOne({
       where: { userId },
       transaction,
-      raw: false
+      raw: false,
+      order: [['id', 'ASC']]
     });
 
     if (!cart) {
@@ -472,20 +461,7 @@ export const updateCartItem = async (req, res) => {
     }
 
     // Parse items
-    let items = [];
-    if (cart.items) {
-      if (Array.isArray(cart.items)) {
-        items = [...cart.items];
-      } else if (typeof cart.items === 'string') {
-        try {
-          items = JSON.parse(cart.items);
-          if (!Array.isArray(items)) items = [];
-        } catch (error) {
-          console.error('Error parsing cart items:', error);
-          items = [];
-        }
-      }
-    }
+    let items = [...parseCartItems(cart.items)]; // TECH-004: shared parser (copy, safe to mutate)
 
     // Find item in cart
     const itemIndex = items.findIndex(item => {
@@ -570,7 +546,7 @@ export const updateCartItem = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error while updating cart item',
-      error: error.message
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
     });
   }
 };
@@ -594,7 +570,8 @@ export const removeFromCart = async (req, res) => {
     // Get cart
     const cart = await Cart.findOne({
       where: { userId },
-      transaction
+      transaction,
+      order: [['id', 'ASC']]
     });
 
     if (!cart) {
@@ -606,20 +583,7 @@ export const removeFromCart = async (req, res) => {
     }
 
     // Parse items
-    let items = [];
-    if (cart.items) {
-      if (Array.isArray(cart.items)) {
-        items = [...cart.items];
-      } else if (typeof cart.items === 'string') {
-        try {
-          items = JSON.parse(cart.items);
-          if (!Array.isArray(items)) items = [];
-        } catch (error) {
-          console.error('Error parsing cart items:', error);
-          items = [];
-        }
-      }
-    }
+    let items = [...parseCartItems(cart.items)]; // TECH-004: shared parser (copy, safe to mutate)
 
     console.log('Current items before removal:', items);
 
@@ -687,7 +651,7 @@ export const removeFromCart = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error while removing item from cart',
-      error: error.message
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
     });
   }
 };
@@ -701,7 +665,8 @@ export const clearCart = async (req, res) => {
     const userId = req.user.id;
 
     const cart = await Cart.findOne({
-      where: { userId }
+      where: { userId },
+      order: [['id', 'ASC']]
     });
 
     if (!cart) {
@@ -740,7 +705,8 @@ export const getCartItemCount = async (req, res) => {
     const userId = req.user.id;
 
     const cart = await Cart.findOne({
-      where: { userId }
+      where: { userId },
+      order: [['id', 'ASC']]
     });
 
     if (!cart) {

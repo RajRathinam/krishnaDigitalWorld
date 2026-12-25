@@ -1,14 +1,20 @@
 import { Otp } from '../models/index.js';
 import { Op } from 'sequelize';
-import CryptoJS from 'crypto-js';
+import { generateOtpDigits } from '../utils/secureRandom.js';
 import { sendOTPSMS } from './smsService.js';
 
 
+// Local development only: fixed OTP, no SMS sent.
+// Must be explicitly NODE_ENV=development, so a missing/other value (production) uses real OTPs.
+const DEV_OTP = '123456';
+export const isDevOtpMode = () => process.env.NODE_ENV === 'development';
+
 /**
- * Generate a 6-digit OTP
+ * Generate a 6-digit OTP (fixed 123456 in local development)
  */
 export const generateOTP = () => {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  if (isDevOtpMode()) return DEV_OTP;
+  return generateOtpDigits(); // SEC-023: crypto.randomInt, not Math.random
 };
 
 
@@ -36,13 +42,17 @@ export const createOTP = async (phone, purpose) => {
       isUsed: false
     });
 
-    // ✅ SEND SMS HERE
-    await sendOTPSMS(phone, otp, purpose);
+    // Send SMS only outside local development
+    if (isDevOtpMode()) {
+      console.log(`[DEV OTP] ${phone} (${purpose}) -> ${otp} (SMS skipped)`);
+    } else {
+      await sendOTPSMS(phone, otp, purpose);
+    }
 
     return {
       success: true,
       otpRecord,
-      otp // keep only for development testing
+      otp
     };
 
   } catch (error) {
@@ -51,6 +61,27 @@ export const createOTP = async (phone, purpose) => {
   }
 };
 
+
+// ---- Brute-force protection (SEC-002) ----
+// Each OTP record accepts at most MAX_OTP_ATTEMPTS wrong guesses; then it is invalidated and a new OTP must be requested.
+// Counters are keyed by OTP record id, so a new OTP starts a fresh count. Once a record hits the limit it stays locked
+// (even for in-flight requests) until it expires.
+const MAX_OTP_ATTEMPTS = Math.max(1, parseInt(process.env.OTP_MAX_ATTEMPTS, 10) || 5);
+const failedOtpAttempts = new Map(); // otpRecordId -> { count, expiresAt }
+
+const pruneFailedOtpAttempts = () => {
+  if (failedOtpAttempts.size < 1000) return;
+  const now = Date.now();
+  for (const [id, entry] of failedOtpAttempts) {
+    if (new Date(entry.expiresAt).getTime() < now) failedOtpAttempts.delete(id);
+  }
+};
+
+const TOO_MANY_ATTEMPTS = {
+  success: false,
+  code: 'OTP_ATTEMPTS_EXCEEDED',
+  message: 'Too many incorrect attempts. Please request a new OTP.'
+};
 
 /**
  * Verify OTP
@@ -75,12 +106,30 @@ export const verifyOTP = async (phone, inputOtp, purpose) => {
       return { success: false, message: 'OTP expired' };
     }
 
-    const isValid = otpRecord.verifyOtp(inputOtp);
-
-    if (!isValid) {
-      return { success: false, message: 'Invalid OTP' };
+    // Locked after too many wrong guesses (checked before comparing, so even a correct guess is refused)
+    const attempts = failedOtpAttempts.get(otpRecord.id);
+    if (attempts && attempts.count >= MAX_OTP_ATTEMPTS) {
+      return { ...TOO_MANY_ATTEMPTS };
     }
 
+    const isValid = otpRecord.verifyOtp(String(inputOtp));
+
+    if (!isValid) {
+      const count = (attempts?.count || 0) + 1;
+      failedOtpAttempts.set(otpRecord.id, { count, expiresAt: otpRecord.expiresAt });
+      pruneFailedOtpAttempts();
+
+      if (count >= MAX_OTP_ATTEMPTS) {
+        await otpRecord.update({ isUsed: true }); // invalidate in DB as well
+        console.warn(`[otp-security] OTP ${otpRecord.id} (${purpose}) locked after ${count} failed attempts`);
+        return { ...TOO_MANY_ATTEMPTS };
+      }
+
+      const left = MAX_OTP_ATTEMPTS - count;
+      return { success: false, message: `Invalid OTP. ${left} attempt${left === 1 ? '' : 's'} left.` };
+    }
+
+    failedOtpAttempts.delete(otpRecord.id);
     await otpRecord.update({ isUsed: true });
 
     return { success: true, message: 'OTP verified' };
@@ -116,25 +165,4 @@ export const cleanupExpiredOTPs = async () => {
 };
 
 
-/**
- * Debug helper
- */
-export const getOTPDetails = async (phone, purpose) => {
-  const otpRecord = await Otp.findOne({
-    where: { phone, purpose },
-    order: [['createdAt', 'DESC']]
-  });
-
-  if (!otpRecord) return null;
-
-  const decryptedOTP = CryptoJS.AES.decrypt(
-    otpRecord.otp,
-    process.env.OTP_SECRET_KEY
-  ).toString(CryptoJS.enc.Utf8);
-
-  return {
-    phone,
-    otp: decryptedOTP,
-    expiresAt: otpRecord.expiresAt
-  };
-};
+// SEC-023: getOTPDetails() (a debug helper that decrypted the stored OTP) was removed - stored OTPs are one-way hashes now.

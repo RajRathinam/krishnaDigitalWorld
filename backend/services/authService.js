@@ -1,21 +1,68 @@
 import { User, Otp, Coupon, UserCoupon } from '../models/index.js';
+import { revokeToken } from '../utils/tokenRevocation.js'; // SEC-011
+import { clearTokenCookie } from '../utils/jwt.js';
 import { Op } from 'sequelize';
 import { generateToken } from '../utils/jwt.js';
-import { generateSlug } from '../utils/slugGenerator.js';
+import { generateUniqueSlug } from '../utils/slugGenerator.js';
+
+// PERF-005: one indexed lookup per candidate instead of loading every user slug into memory
+const userSlugExists = async (slug) => (await User.count({ where: { slug } })) > 0;
 import { createOTP, verifyOTP } from './otpService.js';
 import { validateRegistration, validateLogin } from '../utils/validators.js';
 import { deleteImages } from '../middleware/upload.js';
+import { removeStoredFiles } from '../utils/fileCleanup.js';
+import { generateCouponCode } from '../utils/secureRandom.js';
+import { pickProfileFields } from '../utils/profileFields.js';
+import crypto from 'crypto';
 
-// Test user configuration
-const TEST_USER_PHONE = '1234567890';
-const TEST_USER_OTP = '123456';
+// ---- Play Store reviewer ("test") account (SEC-003) ----
+// Configured ONLY through .env and disabled unless all three are set:
+//   REVIEW_ACCOUNT_ENABLED=true, REVIEW_ACCOUNT_PHONE=<phone>, REVIEW_ACCOUNT_OTP=<6 digits>
+// The OTP is never returned in API responses or logged. 5 wrong OTPs lock the account for 15 minutes.
+// The bypass only ever works for a customer-role account.
+const reviewPhone = () => (process.env.REVIEW_ACCOUNT_PHONE || '').trim();
+const reviewOtp = () => (process.env.REVIEW_ACCOUNT_OTP || '').trim();
+const isReviewAccountEnabled = () =>
+  process.env.REVIEW_ACCOUNT_ENABLED === 'true' && reviewPhone().length > 0 && /^\d{6}$/.test(reviewOtp());
 
 /**
- * Check if phone number belongs to test user
+ * Check if phone number belongs to the (enabled) reviewer account
  */
 const isTestUser = (phone) => {
-  return phone === TEST_USER_PHONE;
+  return isReviewAccountEnabled() && String(phone || '').trim() === reviewPhone();
 };
+
+const REVIEW_MAX_ATTEMPTS = 5;
+const REVIEW_LOCK_MS = 15 * 60 * 1000;
+const reviewOtpFailures = { count: 0, lockedUntil: 0 };
+
+/**
+ * Verify the reviewer account OTP with attempt limiting (constant-time compare)
+ */
+const verifyReviewOtp = (otp) => {
+  const now = Date.now();
+  if (reviewOtpFailures.lockedUntil > now) {
+    return { success: false, code: 'OTP_ATTEMPTS_EXCEEDED', message: 'Too many incorrect attempts. Please try again after 15 minutes.' };
+  }
+  const input = Buffer.from(String(otp || ''));
+  const expected = Buffer.from(reviewOtp());
+  if (input.length === expected.length && crypto.timingSafeEqual(input, expected)) {
+    reviewOtpFailures.count = 0;
+    return { success: true };
+  }
+  reviewOtpFailures.count += 1;
+  if (reviewOtpFailures.count >= REVIEW_MAX_ATTEMPTS) {
+    reviewOtpFailures.count = 0;
+    reviewOtpFailures.lockedUntil = now + REVIEW_LOCK_MS;
+    console.warn('[otp-security] reviewer account locked for 15 minutes after repeated failed OTP attempts');
+    return { success: false, code: 'OTP_ATTEMPTS_EXCEEDED', message: 'Too many incorrect attempts. Please try again after 15 minutes.' };
+  }
+  const left = REVIEW_MAX_ATTEMPTS - reviewOtpFailures.count;
+  return { success: false, message: `Invalid OTP. ${left} attempt${left === 1 ? '' : 's'} left.` };
+};
+
+// The reviewer bypass must never log anyone into a staff account
+const REVIEW_ROLE_ERROR = { success: false, message: 'This account cannot log in with this method. Please contact support.' };
 
 /**
  * Check if user can send OTP (max 3 times per day)
@@ -119,30 +166,7 @@ export const incrementOTPSendCount = async (phone) => {
 /**
  * Generate a unique coupon code with 6 characters (mix of uppercase and lowercase)
  */
-const generateUniqueCouponCode = () => {
-  const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const lowercase = 'abcdefghijklmnopqrstuvwxyz';
-  const allChars = uppercase + lowercase;
-  
-  let code = '';
-  // Ensure at least one uppercase and one lowercase letter
-  code += uppercase[Math.floor(Math.random() * uppercase.length)];
-  code += lowercase[Math.floor(Math.random() * lowercase.length)];
-  
-  // Generate remaining 4 characters
-  for (let i = 0; i < 4; i++) {
-    code += allChars[Math.floor(Math.random() * allChars.length)];
-  }
-  
-  // Shuffle the code to randomize uppercase/lowercase positions
-  const codeArray = code.split('');
-  for (let i = codeArray.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [codeArray[i], codeArray[j]] = [codeArray[j], codeArray[i]];
-  }
-  
-  return codeArray.join('');
-};
+const generateUniqueCouponCode = () => generateCouponCode(); // SEC-023: crypto.randomInt based
 
 /**
  * Create welcome gift coupon for new user
@@ -222,12 +246,7 @@ export const registerUser = async (userData) => {
     }
 
     // Generate unique slug
-    const allSlugs = await User.findAll({
-      attributes: ['slug'],
-      raw: true
-    }).then(users => users.map(user => user.slug));
-
-    const slug = generateSlug(userData.name, allSlugs);
+    const slug = await generateUniqueSlug(userData.name, userSlugExists);
 
     // Create user (not verified yet)
     const user = await User.create({
@@ -240,11 +259,11 @@ export const registerUser = async (userData) => {
       additionalAddresses: []
     });
 
-    // For test user, don't send actual OTP
+    // For the reviewer account, don't send an SMS (OTP is configured in .env and never revealed)
     if (isTestUser(userData.phone)) {
       return {
         success: true,
-        message: 'Test user registered. Use OTP 123456 for verification.',
+        message: 'Registration successful. OTP sent for verification.',
         userId: user.id,
         phone: user.phone,
         slug: user.slug
@@ -297,16 +316,12 @@ export const completeRegistration = async (phone, otp) => {
   try {
     let otpResult;
 
-    // Check for test user
+    // Reviewer account: OTP from .env, with attempt limiting
     if (isTestUser(phone)) {
-      // Bypass OTP verification for test user
-      if (otp !== TEST_USER_OTP) {
-        return {
-          success: false,
-          message: 'Invalid OTP for test user. Use 123456'
-        };
+      otpResult = verifyReviewOtp(otp);
+      if (!otpResult.success) {
+        return otpResult;
       }
-      otpResult = { success: true }; // Mock success for test user
     } else {
       // Normal OTP verification for real users
       otpResult = await verifyOTP(phone, otp, 'register');
@@ -325,6 +340,10 @@ export const completeRegistration = async (phone, otp) => {
         success: false,
         message: 'User not found'
       };
+    }
+
+    if (isTestUser(phone) && user.role !== 'customer') {
+      return { ...REVIEW_ROLE_ERROR };
     }
 
     // Mark user as verified
@@ -383,11 +402,11 @@ export const loginUser = async (loginData) => {
     if (!user) {
       // If test user doesn't exist and trying to login with test phone
       if (isTestUser(loginData.phone)) {
+        // Same response as a normal login: never reveal the OTP or that this is the reviewer account
         return {
           success: true,
-          message: 'Test user detected. Use OTP 123456 to login.',
-          phone: loginData.phone,
-          isTestUser: true
+          message: 'OTP sent for login verification',
+          phone: loginData.phone
         };
       }
       
@@ -405,13 +424,15 @@ export const loginUser = async (loginData) => {
       };
     }
 
-    // For test user, don't send actual OTP
+    // Reviewer account: no SMS; same response as a normal login (OTP is configured in .env, never revealed)
     if (isTestUser(loginData.phone)) {
+      if (user.role !== 'customer') {
+        return { ...REVIEW_ROLE_ERROR };
+      }
       return {
         success: true,
-        message: 'Test user detected. Use OTP 123456 to login.',
-        phone: user.phone,
-        isTestUser: true
+        message: 'OTP sent for login verification',
+        phone: user.phone
       };
     }
 
@@ -449,16 +470,12 @@ export const completeLogin = async (phone, otp) => {
   try {
     let otpResult;
 
-    // Check for test user
+    // Reviewer account: OTP from .env, with attempt limiting
     if (isTestUser(phone)) {
-      // Bypass OTP verification for test user
-      if (otp !== TEST_USER_OTP) {
-        return {
-          success: false,
-          message: 'Invalid OTP for test user. Use 123456'
-        };
+      otpResult = verifyReviewOtp(otp);
+      if (!otpResult.success) {
+        return otpResult;
       }
-      otpResult = { success: true }; // Mock success for test user
     } else {
       // Normal OTP verification for real users
       otpResult = await verifyOTP(phone, otp, 'login');
@@ -472,19 +489,19 @@ export const completeLogin = async (phone, otp) => {
       where: { phone }
     });
 
+    // The reviewer bypass never logs into an admin/subadmin account
+    if (user && isTestUser(phone) && user.role !== 'customer') {
+      return { ...REVIEW_ROLE_ERROR };
+    }
+
     // If test user doesn't exist, create them automatically
     if (!user && isTestUser(phone)) {
       // Create test user
-      const allSlugs = await User.findAll({
-        attributes: ['slug'],
-        raw: true
-      }).then(users => users.map(user => user.slug));
-
-      const slug = generateSlug('Test User', allSlugs);
+      const slug = await generateUniqueSlug('Test User', userSlugExists);
 
       user = await User.create({
         name: 'Test User',
-        phone: TEST_USER_PHONE,
+        phone: reviewPhone(),
         email: 'test@example.com',
         role: 'customer',
         slug,
@@ -493,7 +510,7 @@ export const completeLogin = async (phone, otp) => {
           {
             id: 'test-address-1',
             name: 'Test User',
-            phone: TEST_USER_PHONE,
+            phone: reviewPhone(),
             street: '123 Test Street',
             city: 'Test City',
             state: 'Test State',
@@ -540,7 +557,7 @@ export const completeLogin = async (phone, otp) => {
 
     return {
       success: true,
-      message: isTestUser(phone) ? 'Test user login successful' : 'Login successful',
+      message: 'Login successful',
       token,
       user: {
         id: user.id,
@@ -563,9 +580,10 @@ export const completeLogin = async (phone, otp) => {
 /**
  * Logout user
  */
-export const logoutUser = (res) => {
-  // Clear token cookie function should be defined elsewhere
-  // clearTokenCookie(res);
+export const logoutUser = async (res, decodedToken = null) => {
+  // SEC-011: the token that made this request is revoked (other devices stay logged in) and the cookie is cleared
+  if (decodedToken) await revokeToken(decodedToken);
+  if (res) clearTokenCookie(res);
   return {
     success: true,
     message: 'Logged out successfully'
@@ -619,40 +637,31 @@ export const getCurrentUser = async (userId) => {
  * Update user profile with additional address support
  */
 export const updateUserProfile = async (userId, updateData, uploadedFiles = null) => {
+  // FILE-003: the old image is deleted only after the update is saved; the new upload of a failed update is removed again
+  const newImageUrl = uploadedFiles && uploadedFiles.length > 0 ? uploadedFiles[0].url : null;
+  let oldProfileImage = null;
+  let saved = false;
+  const discardNewUpload = () => (newImageUrl && !saved ? removeStoredFiles([newImageUrl]) : null);
   try {
     const user = await User.findByPk(userId);
 
     if (!user) {
+      await discardNewUpload();
       return {
         success: false,
         message: 'User not found'
       };
     }
 
-    // Don't allow role change via profile update
-    if (updateData.role) {
-      delete updateData.role;
-    }
-
-    // Don't allow phone change via profile update
-    if (updateData.phone) {
-      delete updateData.phone;
-    }
-
-    // Remove profileImage from body data — it arrives as {} from multipart form parsing
-    // and must only be set from the processed uploadedFiles URL
-    delete updateData.profileImage;
+    // SEC-014: allow-list instead of deny-list - role, phone, isVerified, giftReceived, otp counters, slug,
+    // customerCode, push token ... can never be set from the request body. profileImage only comes from the
+    // processed upload below.
+    updateData = pickProfileFields(updateData);
 
     // Handle profile image update
     if (uploadedFiles && uploadedFiles.length > 0) {
-      const oldImage = user.profileImage;
+      oldProfileImage = user.profileImage;
       updateData.profileImage = uploadedFiles[0].url;
-
-      // Delete old image if it exists
-      if (oldImage && oldImage.startsWith('/uploads/')) {
-        const publicId = oldImage.replace('/uploads/', '');
-        await deleteImages([publicId]);
-      }
     }
 
     // Handle address updates
@@ -686,6 +695,7 @@ export const updateUserProfile = async (userId, updateData, uploadedFiles = null
           });
 
           if (existingUserWithEmail) {
+            await discardNewUpload();
             return {
               success: false,
               message: 'This email is already registered with another account'
@@ -701,6 +711,12 @@ export const updateUserProfile = async (userId, updateData, uploadedFiles = null
 
     // Update user
     await user.update(updateData);
+    saved = true;
+
+    // FILE-003: the record now points at the new image, so the old file can go
+    if (oldProfileImage && oldProfileImage.startsWith('/uploads/')) {
+      await removeStoredFiles([oldProfileImage], { keep: [updateData.profileImage] });
+    }
 
     // Reload user to get updated data
     const updatedUser = await User.findByPk(userId);
@@ -724,6 +740,7 @@ export const updateUserProfile = async (userId, updateData, uploadedFiles = null
       }
     };
   } catch (error) {
+    await discardNewUpload();
     // Handle unique constraint errors cleanly without logging as unhandled server crash
     if (error.name === 'SequelizeUniqueConstraintError') {
       const field = error.errors?.[0]?.path || 'field';
@@ -988,23 +1005,25 @@ export const completeUserProfile = async (userId, profileData) => {
  */
 export const seedTestUser = async () => {
   try {
+    if (!isReviewAccountEnabled()) {
+      return {
+        success: false,
+        message: 'Reviewer account is not configured. Set REVIEW_ACCOUNT_ENABLED, REVIEW_ACCOUNT_PHONE and REVIEW_ACCOUNT_OTP in .env'
+      };
+    }
+
     const existingTestUser = await User.findOne({
-      where: { phone: TEST_USER_PHONE }
+      where: { phone: reviewPhone() }
     });
 
     if (!existingTestUser) {
       // Get all slugs to generate unique slug
-      const allSlugs = await User.findAll({
-        attributes: ['slug'],
-        raw: true
-      }).then(users => users.map(user => user.slug));
-
-      const slug = generateSlug('Test User', allSlugs);
+      const slug = await generateUniqueSlug('Test User', userSlugExists);
 
       // Create test user
       const testUser = await User.create({
         name: 'Test User',
-        phone: TEST_USER_PHONE,
+        phone: reviewPhone(),
         email: 'test@example.com',
         role: 'customer',
         slug,
@@ -1013,7 +1032,7 @@ export const seedTestUser = async () => {
           {
             id: 'test-address-1',
             name: 'Test User',
-            phone: TEST_USER_PHONE,
+            phone: reviewPhone(),
             street: '123 Test Street',
             city: 'Test City',
             state: 'Test State',
@@ -1026,7 +1045,7 @@ export const seedTestUser = async () => {
           {
             id: 'test-address-2',
             name: 'Test User',
-            phone: TEST_USER_PHONE,
+            phone: reviewPhone(),
             street: '456 Work Avenue',
             city: 'Work City',
             state: 'Work State',
@@ -1053,8 +1072,7 @@ export const seedTestUser = async () => {
       await testUser.update({ giftReceived: true });
 
       console.log('✅ Test user created successfully!');
-      console.log('📱 Phone:', TEST_USER_PHONE);
-      console.log('🔑 OTP:', TEST_USER_OTP);
+      console.log('📱 Phone:', reviewPhone());
       console.log('👤 Name:', testUser.name);
       console.log('📧 Email:', testUser.email);
       console.log('🏠 Addresses:', testUser.additionalAddresses.length);
@@ -1066,14 +1084,13 @@ export const seedTestUser = async () => {
           id: testUser.id,
           name: testUser.name,
           phone: testUser.phone,
-          email: testUser.email,
-          otp: TEST_USER_OTP
+          email: testUser.email
         }
       };
     }
 
     console.log('ℹ️ Test user already exists:', {
-      phone: TEST_USER_PHONE,
+      phone: reviewPhone(),
       name: existingTestUser.name,
       id: existingTestUser.id
     });
@@ -1102,8 +1119,12 @@ export const seedTestUser = async () => {
  */
 export const getTestUserInfo = async () => {
   try {
+    if (!isReviewAccountEnabled()) {
+      return { exists: false, message: 'Reviewer account is not configured in .env' };
+    }
+
     const testUser = await User.findOne({
-      where: { phone: TEST_USER_PHONE },
+      where: { phone: reviewPhone() },
       include: [{
         model: UserCoupon,
         include: [Coupon]

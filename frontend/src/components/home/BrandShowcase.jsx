@@ -1,221 +1,110 @@
 /**
- * BrandShowcase Component
- * 
- * Displays featured brands in an infinite scrolling carousel.
- * Shows brand logos with smooth animations.
- * 
- * Features:
- * - Fetches brands from backend API
- * - Infinite scrolling animation
- * - Two rows scrolling in opposite directions
- * - Brand logo display
- * - Responsive design
- * - Fade overlays on edges
- * 
- * @component
- * @returns {JSX.Element} Brand showcase component
+ * BrandShowcase — one continuous marquee of brand logos.
+ * Logos sit muted and come to full colour on hover; the strip pauses on hover.
  */
 
-import { useState, useEffect } from "react";
-import { SplitHeading } from "@/components/ui/split-heading";
-import api from "@/lib/api";
+import { useEffect, useState } from "react";
+import { brandApi } from "@/services/api";
 import { getImageUrl } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toList } from "./useHomeData";
+
+function Logo({ brand }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div
+      className="group/logo flex h-16 w-32 md:h-20 md:w-40 shrink-0 items-center justify-center rounded-xl bg-card px-4 ring-1 ring-border transition-all duration-300 hover:ring-accent hover:shadow-md"
+      title={brand.name}
+    >
+      {failed ? (
+        <span className="font-heading text-sm md:text-base font-semibold text-foreground/60 text-center leading-tight line-clamp-2 group-hover/logo:text-foreground">
+          {brand.name}
+        </span>
+      ) : (
+        <img
+          src={getImageUrl(brand.logo)}
+          alt={brand.name}
+          className="max-h-[60%] max-w-full object-contain grayscale opacity-70 transition-all duration-300 group-hover/logo:grayscale-0 group-hover/logo:opacity-100"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  );
+}
 
 export function BrandShowcase() {
-    const [brands, setBrands] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(null);
+  const [brands, setBrands] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
-        fetchBrands();
-    }, []);
-
-    const fetchBrands = async () => {
-        try {
-            setLoading(true);
-            setError(null);
-            const res = await api.get("/brands");
-            
-            // Handle different response structures
-            const data = res.data?.data || res.data || [];
-            const brandsData = Array.isArray(data) ? data : [];
-            
-            // Filter only active brands that have logos
-            const activeBrands = brandsData.filter(brand => 
-                brand.isActive !== false && brand.logo
-            );
-            
-            setBrands(activeBrands);
-        } catch (err) {
-            console.error("Failed to fetch brands:", err);
-            setError("Failed to load brands");
-        } finally {
-            setLoading(false);
-        }
+  useEffect(() => {
+    let alive = true;
+    brandApi
+      .getBrands()
+      .then((res) => alive && setBrands(toList(res).filter((b) => b.isActive !== false && b.logo)))
+      .catch(() => alive && setBrands([]))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
     };
+  }, []);
 
-    /**
-     * Split brands into two arrays for the two rows
-     */
-    const splitBrandsIntoRows = (brandsArray) => {
-        const midPoint = Math.ceil(brandsArray.length / 2);
-        return {
-            row1: brandsArray.slice(0, midPoint),
-            row2: brandsArray.slice(midPoint)
-        };
-    };
+  if (!loading && brands.length === 0) return null;
 
-    /**
-     * Repeat array items for infinite scroll effect with unique keys
-     * @param {Array} items - Array of items to repeat
-     * @param {number} repeat - Number of times to repeat
-     * @returns {Array} Repeated array with unique keys
-     */
-    const repeatedBrands = (items, repeat = 4) => {
-        if (!items.length) return [];
-        const result = [];
-        for (let i = 0; i < repeat; i++) {
-            items.forEach((item, index) => {
-                result.push({
-                    ...item,
-                    uniqueKey: `${item.id}-${i}-${index}` // Create unique key for each repeated instance
-                });
-            });
-        }
-        return result;
-    };
+  // Two copies back to back; the track moves by exactly one copy for a seamless loop.
+  const duration = Math.max(25, brands.length * 3);
 
-    // Loading skeletons
-    const renderSkeletons = (count = 8) => (
-        <div className="flex gap-12 md:gap-16">
-            {Array.from({ length: count }).map((_, i) => (
-                <div key={`skeleton-${i}`} className="flex h-20 w-20 md:h-24 md:w-24 shrink-0 items-center justify-center p-2 bg-white rounded-lg shadow-sm">
-                    <Skeleton className="h-full w-full rounded-md" />
-                </div>
-            ))}
+  return (
+    <section className="py-8 md:py-12">
+      <div className="container">
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-1 mb-5 md:mb-7">
+          <div>
+            <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-600 mb-1.5">
+              <span className="inline-block w-5 h-px bg-current" aria-hidden="true" />
+              Our brands
+            </p>
+            <h2 className="font-heading text-2xl md:text-[2rem] font-bold tracking-tight leading-tight">
+              Trusted names, genuine products
+            </h2>
+          </div>
+          {!loading && (
+            <p className="text-sm text-muted-foreground">
+              <span className="font-semibold text-foreground">{brands.length}</span> brands in store
+            </p>
+          )}
         </div>
-    );
+      </div>
 
-    // If no brands and not loading, don't render the section
-    if (!loading && brands.length === 0) {
-        return null;
-    }
+      <div className="relative overflow-hidden group/marquee">
+        {loading ? (
+          <div className="container flex gap-4">
+            {Array.from({ length: 7 }).map((_, i) => (
+              <Skeleton key={i} className="h-16 w-32 md:h-20 md:w-40 shrink-0 rounded-xl" />
+            ))}
+          </div>
+        ) : (
+          <div
+            className="flex w-max gap-4 py-1 animate-[home-marquee_linear_infinite] group-hover/marquee:[animation-play-state:paused] motion-reduce:animate-none"
+            style={{ animationDuration: `${duration}s` }}
+          >
+            {[0, 1].map((copy) => (
+              <div key={copy} className="flex gap-4" aria-hidden={copy === 1}>
+                {brands.map((b) => (
+                  <Logo key={`${copy}-${b.id}`} brand={b} />
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-12 md:w-32 bg-gradient-to-r from-background to-transparent" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-12 md:w-32 bg-gradient-to-l from-background to-transparent" />
+      </div>
 
-    const { row1, row2 } = splitBrandsIntoRows(brands);
-
-    return (
-        <section className="w-full py-6 md:py-16 bg-background overflow-hidden">
-            <div className="mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
-                {/* Section Header */}
-                <div className="text-center mb-10">
-                    <SplitHeading 
-                        text="Shop by Brand" 
-                        className="text-2xl font-bold text-foreground md:text-3xl mb-2"
-                    />
-                    <p className="text-muted-foreground text-sm md:text-base">
-                        Trusted brands you love
-                    </p>
-                </div>
-
-                {/* Carousel Container */}
-                <div className="relative w-full overflow-hidden">
-                    {/* Row 1 - Scroll Left */}
-                    <div className="mb-8">
-                        {loading ? (
-                            renderSkeletons(8)
-                        ) : row1.length > 0 ? (
-                            <div className="flex w-max animate-scroll-left gap-12 md:gap-16">
-                                {repeatedBrands(row1, 4).map((brand) => (
-                                    <div
-                                        key={brand.uniqueKey}
-                                        className="flex h-20 w-20 md:h-24 md:w-24 shrink-0 items-center justify-center p-2 transition-all duration-300 hover:scale-110 bg-white rounded-lg shadow-sm hover:shadow-md"
-                                        aria-label={`Browse ${brand.name} products`}
-                                    >
-                                        <img 
-                                            src={getImageUrl(brand.logo)} 
-                                            alt={brand.name} 
-                                            className="h-full w-full object-contain transition-all duration-300 hover:opacity-100"
-                                            loading="lazy"
-                                            onError={(e) => {
-                                                console.error(`Failed to load logo for ${brand.name}:`, brand.logo);
-                                                e.target.onerror = null;
-                                                e.target.style.display = 'none';
-                                                // Optionally show fallback
-                                                // e.target.parentElement.innerHTML = '<div class="text-xs text-center">Logo</div>';
-                                            }}
-                                        />
-                                    </div>
-                                ))}
-                            </div>
-                        ) : null}
-                    </div>
-
-                    {/* Row 2 - Scroll Right */}
-                    <div>
-                        {loading ? (
-                            renderSkeletons(8)
-                        ) : row2.length > 0 ? (
-                            <div className="flex w-max animate-scroll-right gap-12 md:gap-16">
-                                {repeatedBrands(row2, 4).map((brand) => (
-                                    <div
-                                        key={brand.uniqueKey}
-                                        className="flex h-20 w-20 md:h-24 md:w-24 shrink-0 items-center justify-center p-2 transition-all duration-300 hover:scale-110 bg-white rounded-lg shadow-sm hover:shadow-md"
-                                        aria-label={`Browse ${brand.name} products`}
-                                    >
-                                        <img 
-                                            src={getImageUrl(brand.logo)} 
-                                            alt={brand.name} 
-                                            className="h-full w-full object-contain transition-all duration-300 hover:opacity-100"
-                                            loading="lazy"
-                                            onError={(e) => {
-                                                console.error(`Failed to load logo for ${brand.name}:`, brand.logo);
-                                                e.target.onerror = null;
-                                                e.target.style.display = 'none';
-                                            }}
-                                        />
-                                    </div>
-                                ))}
-                            </div>
-                        ) : null}
-                    </div>
-
-                    {/* Fade Overlays */}
-                    <div className="pointer-events-none absolute left-0 top-0 h-full w-20 bg-gradient-to-r from-background to-transparent md:w-32 z-10" />
-                    <div className="pointer-events-none absolute right-0 top-0 h-full w-20 bg-gradient-to-l from-background to-transparent md:w-32 z-10" />
-                </div>
-
-                {/* Error Message (optional) */}
-                {error && !loading && (
-                    <p className="text-center text-sm text-destructive mt-4">
-                        {error}. Please try again later.
-                    </p>
-                )}
-            </div>
-
-            {/* CSS Animations */}
-            <style>{`
-                @keyframes scroll-left {
-                    0% { transform: translateX(0); }
-                    100% { transform: translateX(-50%); }
-                }
-                @keyframes scroll-right {
-                    0% { transform: translateX(-50%); }
-                    100% { transform: translateX(0); }
-                }
-                .animate-scroll-left {
-                    animation: scroll-left 30s linear infinite;
-                }
-                .animate-scroll-right {
-                    animation: scroll-right 30s linear infinite;
-                }
-                
-                /* Pause animation on hover for better UX */
-                .animate-scroll-left:hover,
-                .animate-scroll-right:hover {
-                    animation-play-state: paused;
-                }
-            `}</style>
-        </section>
-    );
+      <style>{`
+        @keyframes home-marquee {
+          from { transform: translateX(0); }
+          to   { transform: translateX(calc(-50% - 0.5rem)); }
+        }
+      `}</style>
+    </section>
+  );
 }

@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef, memo } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Trash2, ChevronLeft, Eye, Heart } from 'lucide-react-native';
 import Header from '@/components/Header';
-import { useRouter, useNavigation } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useWishlist } from '@/contexts/WishlistContext';
 import { ProductCardSkeleton } from '@/components/SkeletonLoader';
 import Skeleton from '@/components/Skeleton';
@@ -81,7 +82,6 @@ const EmptyWishlist = memo(({ onExplore }: { onExplore: () => void }) => (
 ));
 
 export default function WishlistScreen() {
-    const navigation = useNavigation();
     const router = useRouter(); // Keeping for /shop navigation
     const { wishlist, removeFromWishlist, isLoading: loading } = useWishlist();
     const [isDeleting, setIsDeleting] = useState<string | null>(null);
@@ -141,7 +141,7 @@ export default function WishlistScreen() {
             <ScrollView showsVerticalScrollIndicator={false}>
                 <View className="p-4">
                     <View className="flex-row items-center mb-6">
-                        <TouchableOpacity onPress={() => navigation.goBack()} className="mr-4 p-2 bg-white rounded-full shadow-sm">
+                        <TouchableOpacity onPress={() => goBack('/(tabs)/account')} className="mr-4 p-2 bg-white rounded-full shadow-sm">
                             <ChevronLeft size={20} color="#111827" />
                         </TouchableOpacity>
                         <Text className="text-xl font-bold text-gray-900">My Wishlist</Text>

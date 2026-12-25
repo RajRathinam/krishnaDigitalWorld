@@ -1,0 +1,44 @@
+# Unused Code & Duplicate Logic Report - KrishnaDigitalWorld
+
+## 🗑️ Unused & Temporary Code
+
+### Backend Scripts (Dead Weight)
+The following files in the backend root and `scripts/` folder appear to be temporary debug, migration, or test scripts that are not part of the core application logic and should be removed from production:
+- **Root**: `verify_status.js`, `run_broadcast.js`, `read_log_tail.js`, `read_log.js`, `migrate-phonepe.js`, `debug_stats.js`, `debug_dashboard.js`, `broadcast_v7.js`, `broadcast_final.js`, `WHICH_SERVER.js`.
+- **Scripts Folder**: `test_subadmin_fetch.js`, `test_static.js`, `test_api_response.js`, `seedTestUser.js`, `list_columns.js`, `fix_db_schema.js`, `fix_db_roles.js`, `check_schema.js`, `check_products.js`, `check_colors.js`, `check_admin.js`.
+- **Duplicate Log Files**: `server_log.txt`, `error_log.txt`, `debug_output.txt`, `debug_out.txt`, `v2_output.txt`.
+
+### Frontend/Admin Potential Dead Code
+- **`summa.txt`**: Located in root, contains random code snippets. Should be deleted.
+- **`frontend/src/pages/INDEX_PAGE_STRUCTURE.md`**: Documentation/Plan file inside a src directory. Should be moved to a documentation folder.
+
+## 👥 Duplicate Logic & Components
+
+### 1. Shared Helper Functions (100% Duplication)
+The following functions are duplicated verbatim in `frontend/src/services/api.js` and `admin/src/services/api.js`:
+- `formatCurrency()`
+- `formatDate()`
+- `downloadFile()`
+- `authApi`, `productApi`, `categoryApi`, `brandApi`, `cartApi`, `orderApi` (High overlap in logic).
+
+**Recommendation**: Move these to a shared `utils` package or a common folder if the project moves to a Turborepo/Monorepo structure.
+
+### 2. UI Components (Shadcn/UI Duplication)
+The entire `components/ui/` directory is duplicated between `frontend` and `admin`. This includes:
+- `button.jsx`, `badge.jsx`, `card.jsx`, `dialog.jsx`, `input.jsx`, `label.jsx`, `select.jsx`, `skeleton.jsx`, `toast.jsx`, etc.
+
+**Recommendation**: Centralize these in a shared component library to ensure consistent styling and reduce maintenance overhead.
+
+### 3. Authentication Guards
+- `CustomerGuard.jsx` exists in both `frontend/src/components/auth/` and `admin/src/components/auth/`.
+- `AuthContext.jsx` is duplicated (or very similar) in both projects.
+
+## 📉 Impact Assessment
+- **Maintenance**: High. Changing a common UI component or API helper requires manual updates in two places.
+- **Bundle Size**: Moderate. Duplication increases the overall repository size but may not impact individual build sizes if properly tree-shaken.
+- **Security**: Low. However, inconsistent guard logic between the two apps could lead to subtle permission bugs.
+
+## ✅ Recommendations
+1. **Cleanup**: Delete all `.js` scripts in the `backend/` root that aren't entry points.
+2. **Refactor**: Create a `common/` folder at the root level for shared APIs, Types, and Utils.
+3. **Library**: Use a single source for UI components to ensure the "KrishnaDigitalWorld" design system is uniform across both Customer and Admin experiences.

@@ -3,6 +3,7 @@ import { Outlet, useNavigate, useLocation, Link } from "react-router-dom";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { useAuth } from "@/contexts/AuthContext";
+import FestivalAccountCard from "@/components/festival/FestivalAccountCard";
 import { toast } from "@/hooks/use-toast";
 import { User, Package, Heart, LogOut, MapPin, ChevronRight, Ticket, Gift, Bell } from "lucide-react";
 
@@ -147,6 +148,8 @@ export function AccountLayout() {
 
           {/* Main Content */}
           <main className="lg:col-span-9">
+            {/* Festival greeting card (admin > Festival Themes), on the profile tab */}
+            {activeTab === "profile" && <FestivalAccountCard name={user?.name} />}
             <Outlet />
           </main>
         </div>

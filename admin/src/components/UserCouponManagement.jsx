@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import api from "@/lib/api";
+import { ADMIN_PAGE_SIZE, fetchAllPages } from "@/lib/pagination";
 import {
   Select,
   SelectContent,
@@ -18,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { csvCell } from "@/lib/csv";
 
 export const UserCouponManagement = () => {
   const [searchParams] = useSearchParams();
@@ -65,7 +67,7 @@ export const UserCouponManagement = () => {
       
       const params = {
         page: pageNum,
-        limit: pageSize === "all" ? 999999 : pageSize,
+        limit: pageSize === "all" ? ADMIN_PAGE_SIZE : pageSize,
       };
       
       if (filterUsed !== "all") {
@@ -139,16 +141,19 @@ export const UserCouponManagement = () => {
   const handleExportCoupons = async () => {
     try {
       setExporting(true);
-      const params = { page: 1, limit: 999999 };
-      if (filterUsed !== "all") params.isUsed = filterUsed === "used";
-      if (searchTerm.trim()) params.couponCode = searchTerm;
+      const filters = {};
+      if (filterUsed !== "all") filters.isUsed = filterUsed === "used";
+      if (searchTerm.trim()) filters.couponCode = searchTerm;
 
-      const response = await api.get("/coupons/admin/user-coupons", { params });
-      if (!response.data.success) throw new Error("Failed to fetch coupons");
-      const exportData = response.data.data.userCoupons || [];
+      // PERF-001: page through all user coupons (server returns max 2000 per request)
+      const exportData = await fetchAllPages(async (page, limit) => {
+        const response = await api.get("/coupons/admin/user-coupons", { params: { ...filters, page, limit } });
+        if (!response.data.success) throw new Error("Failed to fetch coupons");
+        return response.data.data.userCoupons || [];
+      });
 
       if (!exportData.length) { toast.error("No coupons to export"); return; }
-      const esc = (v) => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g,'""')}"` : s; };
+      const esc = csvCell; // SEC-024: formula-safe CSV cell
       const headers = ["User Name", "User Email", "Coupon Code", "Discount Type", "Discount Value", "Status", "Valid Until"].join(",");
       const rows = exportData.map(uc => {
         const isUsed = uc.isUsed;
@@ -293,7 +298,7 @@ export const UserCouponManagement = () => {
     <div className="space-y-4">
       {/* Header with action buttons */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">User Coupon Management</h2>
+        <h2 className="text-xl sm:text-2xl font-bold">User Coupon Management</h2>
         <Button
           onClick={() => {
             setSelectedUserId("");
@@ -311,58 +316,58 @@ export const UserCouponManagement = () => {
       </div>
 
       {/* Statistics Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
         <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
+          <CardContent className="p-3 sm:p-6">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Total Coupons</p>
-                <p className="text-2xl font-bold">{stats.total}</p>
+                <p className="text-xs sm:text-sm font-medium text-muted-foreground">Total Coupons</p>
+                <p className="text-xl sm:text-2xl font-bold">{stats.total}</p>
               </div>
-              <div className="h-12 w-12 bg-primary/10 rounded-full flex items-center justify-center">
-                <Ticket className="h-6 w-6 text-primary" />
+              <div className="h-9 w-9 sm:h-12 sm:w-12 shrink-0 bg-primary/10 rounded-full flex items-center justify-center">
+                <Ticket className="h-5 w-5 sm:h-6 sm:w-6 text-primary" />
               </div>
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
+          <CardContent className="p-3 sm:p-6">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Available</p>
-                <p className="text-2xl font-bold text-green-600">{stats.available}</p>
+                <p className="text-xs sm:text-sm font-medium text-muted-foreground">Available</p>
+                <p className="text-xl sm:text-2xl font-bold text-green-600">{stats.available}</p>
               </div>
-              <div className="h-12 w-12 bg-green-500/10 rounded-full flex items-center justify-center">
-                <CheckCircle className="h-6 w-6 text-green-600" />
+              <div className="h-9 w-9 sm:h-12 sm:w-12 shrink-0 bg-green-500/10 rounded-full flex items-center justify-center">
+                <CheckCircle className="h-5 w-5 sm:h-6 sm:w-6 text-green-600" />
               </div>
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
+          <CardContent className="p-3 sm:p-6">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Used</p>
-                <p className="text-2xl font-bold text-blue-600">{stats.used}</p>
+                <p className="text-xs sm:text-sm font-medium text-muted-foreground">Used</p>
+                <p className="text-xl sm:text-2xl font-bold text-blue-600">{stats.used}</p>
               </div>
-              <div className="h-12 w-12 bg-blue-500/10 rounded-full flex items-center justify-center">
-                <CheckCircle className="h-6 w-6 text-blue-600" />
+              <div className="h-9 w-9 sm:h-12 sm:w-12 shrink-0 bg-blue-500/10 rounded-full flex items-center justify-center">
+                <CheckCircle className="h-5 w-5 sm:h-6 sm:w-6 text-blue-600" />
               </div>
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
+          <CardContent className="p-3 sm:p-6">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Expired</p>
-                <p className="text-2xl font-bold text-orange-600">{stats.expired}</p>
+                <p className="text-xs sm:text-sm font-medium text-muted-foreground">Expired</p>
+                <p className="text-xl sm:text-2xl font-bold text-orange-600">{stats.expired}</p>
               </div>
-              <div className="h-12 w-12 bg-orange-500/10 rounded-full flex items-center justify-center">
-                <Clock className="h-6 w-6 text-orange-600" />
+              <div className="h-9 w-9 sm:h-12 sm:w-12 shrink-0 bg-orange-500/10 rounded-full flex items-center justify-center">
+                <Clock className="h-5 w-5 sm:h-6 sm:w-6 text-orange-600" />
               </div>
             </div>
           </CardContent>
@@ -437,8 +442,8 @@ export const UserCouponManagement = () => {
               {selectedUserId && selectedUserData && (
                 <div className="flex items-center gap-2 p-3 border rounded-md bg-muted/30">
                   <div className="flex-1 flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-accent/10 flex items-center justify-center">
-                      <span className="text-sm font-medium text-accent">
+                    <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
+                      <span className="text-sm font-medium text-primary">
                         {selectedUserData.name?.charAt(0).toUpperCase()}
                       </span>
                     </div>
@@ -551,7 +556,7 @@ export const UserCouponManagement = () => {
 
       {/* Table */}
       <Card>
-        <CardHeader className="flex flex-col gap-4 md:flex-row items-center justify-between pb-4">
+        <CardHeader className="flex flex-col gap-4 md:flex-row md:items-center justify-between space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
           <div>
             <CardTitle>User Coupons</CardTitle>
             <p className="text-sm text-muted-foreground mt-1">
@@ -560,7 +565,7 @@ export const UserCouponManagement = () => {
           </div>
           
           <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-            <div className="flex flex-1 md:w-[250px] gap-2">
+            <div className="flex w-full sm:w-auto sm:flex-1 md:w-[250px] gap-2">
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -577,7 +582,7 @@ export const UserCouponManagement = () => {
             </div>
             
             <Select value={filterUsed} onValueChange={setFilterUsed}>
-              <SelectTrigger className="w-[140px] h-9 text-sm">
+              <SelectTrigger className="flex-1 sm:flex-none sm:w-[140px] h-9 text-sm">
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
@@ -587,7 +592,7 @@ export const UserCouponManagement = () => {
               </SelectContent>
             </Select>
 
-            <div className="flex items-center gap-2 border-l pl-3 ml-1">
+            <div className="flex items-center gap-2 sm:border-l sm:pl-3 sm:ml-1">
               <span className="text-xs text-muted-foreground whitespace-nowrap">Show:</span>
               <Select value={pageSize.toString()} onValueChange={handlePageSizeChange} disabled={loading}>
                 <SelectTrigger className="w-[80px] h-9 text-sm"><SelectValue /></SelectTrigger>
@@ -616,7 +621,7 @@ export const UserCouponManagement = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="min-w-[760px]">
                 <TableHeader>
                   <TableRow>
                     <TableHead>User</TableHead>

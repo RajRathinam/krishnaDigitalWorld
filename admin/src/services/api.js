@@ -19,7 +19,11 @@ api.interceptors.response.use((response) => {
 }, (error) => {
     const errorResponse = {
         success: false,
-        message: error.response?.data?.message || 'An error occurred',
+        // No response at all = backend down/restarting, network or CORS problem: say so instead of a generic message
+        message: error.response?.data?.message
+            || (!error.response
+                ? (error.code === 'ECONNABORTED' ? 'The server took too long to respond. Please try again.' : 'Cannot reach the server. Check that the backend is running and try again.')
+                : 'An error occurred'),
         errors: error.response?.data?.errors || [],
         status: error.response?.status || 500,
         data: null,

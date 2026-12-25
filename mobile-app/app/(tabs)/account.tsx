@@ -7,6 +7,7 @@ import Header from '@/components/Header';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
 import Skeleton from '@/components/Skeleton';
+import FestivalAccountCard from '@/components/festival/FestivalAccountCard';
 
 export default function AccountScreen() {
     const router = useRouter();
@@ -80,6 +81,8 @@ export default function AccountScreen() {
                             </TouchableOpacity>
                         )}
                     </View>
+
+                    <FestivalAccountCard name={user?.name} />
 
                     <View style={styles.menuSection}>
                         <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/account/orders')}>

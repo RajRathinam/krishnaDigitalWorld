@@ -1,17 +1,16 @@
 import { Order, Cart, Product, User, Coupon, UserCoupon, sequelize, Sequelize, Gift, ShopInfo } from '../models/index.js';
-import { getGiftCadreByAmount } from '../utils/giftHelper.js';
+import { GIFT_REVOKED, canScanOrderGift } from '../utils/orderGift.js';
+import { sanitizeShippingAddress } from '../utils/shippingAddress.js';
 import { generateOrderNumber } from '../utils/helpers.js';
-
-// Helper: always returns a plain JS object for stock, handles both string and object
-const safeParseStock = (raw) => {
-  if (!raw) return {};
-  if (typeof raw === 'string') {
-    try { const p = JSON.parse(raw); return (typeof p === 'object' && p !== null && !Array.isArray(p)) ? p : {}; } catch { return {}; }
-  }
-  if (typeof raw === 'number') return { _total: raw }; // wrap numeric in object for uniform handling
-  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
-  return {};
-};
+import { wasStockDeducted, parseOrderItems } from '../utils/orderStock.js';
+import { releaseOrderCoupon } from '../utils/orderCoupon.js';
+import { reserveCoupon, CouponError } from '../utils/couponService.js';
+import { deductStock, restoreStock as restoreItemsStock, StockError } from '../utils/stockService.js';
+import {
+  parseCartItems, filterValidCartItems, shippingCostFor, loadProductsById, buildOrderItems,
+  computeFinalAmount, assignOrderGift, drawGiftForAmount, orderingDisabled
+} from '../utils/orderBuilder.js';
+import { getPagination } from '../utils/pagination.js';
 
 /**
  * @desc    Create new order from cart
@@ -31,18 +30,21 @@ export const createOrder = async (req, res) => {
       deliveryType // new field
     } = req.body;
 
-    // Validate shipping address
-    if (!shippingAddress || typeof shippingAddress !== 'object') {
+    // LOG-012: validate and clean the shipping address on the server (delivery area, lengths, phone)
+    const cleanShipping = sanitizeShippingAddress(shippingAddress, { fallbackPhone: req.user.phone });
+    if (!cleanShipping.ok) {
       await transaction.rollback();
       return res.status(400).json({
         success: false,
-        message: 'Shipping address is required'
+        ...(cleanShipping.code ? { code: cleanShipping.code } : {}),
+        message: cleanShipping.message
       });
     }
+    const cleanBilling = billingAddress ? sanitizeShippingAddress(billingAddress, { fallbackPhone: req.user.phone, requireServiceable: false }) : null;
 
     // Check if delivery partners / order placement is enabled
     const shopInfo = await ShopInfo.findOne({ where: { isActive: true }, transaction });
-    if (shopInfo && (shopInfo.enable_add_to_cart_btn === false || shopInfo.enable_add_to_cart_btn === 0 || shopInfo.enable_add_to_cart_btn === '0')) {
+    if (orderingDisabled(shopInfo)) {
       await transaction.rollback();
       return res.status(400).json({
         success: false,
@@ -51,9 +53,14 @@ export const createOrder = async (req, res) => {
     }
 
     // Get user's cart
+    // LOG-013: the cart row is locked (FOR UPDATE) until this transaction ends. A second submission of the same cart (double tap,
+    // retry after a timeout, second device) waits here, then reads the cart the first order already emptied and gets "Cart is empty"
+    // instead of creating a duplicate order and deducting the stock twice.
     const cart = await Cart.findOne({
       where: { userId: req.user.id },
-      transaction
+      order: [['id', 'ASC']], // LOG-026: the oldest cart if a customer has duplicates
+      transaction,
+      lock: transaction.LOCK.UPDATE
     });
 
     if (!cart || !cart.items || cart.items.length === 0) {
@@ -64,37 +71,14 @@ export const createOrder = async (req, res) => {
       });
     }
 
-    // Verify all items are available and prepare order items
-    const orderItems = [];
-    let totalPrice = 0;
+    // TECH-004: shared order-building rules (utils/orderBuilder.js)
+    const shippingCost = shippingCostFor(deliveryType);
+    const taxAmount = 0; // NO TAX
 
-    // Calculate shipping cost based on delivery type
-    let shippingCost = deliveryType === 'express' ? 99.00 : 0.00;
-
-    let taxAmount = 0; // NO TAX
-
-    // Parse cart items if necessary
-    let parsedItems = [];
-    try {
-      if (typeof cart.items === 'string') {
-        parsedItems = JSON.parse(cart.items);
-      } else if (Array.isArray(cart.items)) {
-        parsedItems = cart.items;
-      } else {
-        parsedItems = [];
-      }
-    } catch (e) {
-      console.error("Error parsing cart items:", e);
-      parsedItems = [];
-    }
+    const parsedItems = parseCartItems(cart.items);
 
     // Filter out invalid items (self-healing for corrupted carts)
-    const validItems = parsedItems.filter(item =>
-      item.productId &&
-      item.productId !== 'undefined' &&
-      item.productId !== 'null' &&
-      !isNaN(parseInt(item.productId))
-    );
+    const validItems = filterValidCartItems(parsedItems);
 
     if (validItems.length !== parsedItems.length) {
       console.log(`🧹 cleaned ${parsedItems.length - validItems.length} corrupted items from cart`);
@@ -111,206 +95,34 @@ export const createOrder = async (req, res) => {
       }
     }
 
-    for (const item of validItems) {
-      const product = await Product.findByPk(item.productId, { transaction });
-
-      if (!product) {
-        await transaction.rollback();
-        return res.status(404).json({
-          success: false,
-          message: `Product ${item.productId} not found`
-        });
-      }
-
-      // Check per-color stock availability using safe parse
-      const stockObj = safeParseStock(product.stock);
-      let availableStock;
-      if (item.colorName && stockObj[item.colorName] !== undefined) {
-        availableStock = Number(stockObj[item.colorName]) || 0;
-      } else {
-        availableStock = Object.values(stockObj).reduce((s, v) => s + (Number(v) || 0), 0);
-      }
-
-      console.log(`📦 Stock check: product=${product.id} color=${item.colorName} available=${availableStock} requested=${item.quantity} stockRaw=`, product.stock);
-
-      if (availableStock < item.quantity) {
-        await transaction.rollback();
-        return res.status(400).json({
-          success: false,
-          message: `Product "${product.name}"${item.colorName ? ` (${item.colorName})` : ''} is out of stock. Available: ${availableStock}, Requested: ${item.quantity}`
-        });
-      }
-
-      const price = product.discountPrice || product.price;
-      const itemTotal = price * item.quantity;
-
-      // Get image for the specific color if available
-      let itemImage = null;
-      if (item.colorName && product.colorsAndImages && product.colorsAndImages[item.colorName]) {
-        const colorImages = product.colorsAndImages[item.colorName];
-        const mainImage = colorImages.find(img => img.type === 'main');
-        itemImage = mainImage ? mainImage.url : (colorImages[0] ? colorImages[0].url : null);
-      } else if (product.images && product.images.length > 0) {
-        itemImage = product.images[0].url;
-      } else if (product.colorsAndImages) {
-        // Get first available color's main image
-        const firstColor = Object.keys(product.colorsAndImages)[0];
-        if (firstColor && product.colorsAndImages[firstColor].length > 0) {
-          const mainImage = product.colorsAndImages[firstColor].find(img => img.type === 'main');
-          itemImage = mainImage ? mainImage.url : product.colorsAndImages[firstColor][0].url;
-        }
-      }
-
-      orderItems.push({
-        productId: product.id,
-        name: product.name,
-        code: product.code,
-        price,
-        quantity: item.quantity,
-        colorName: item.colorName || null,
-        total: itemTotal,
-        image: itemImage,
-        variant: product.variant
-      });
-
-      totalPrice += itemTotal;
-      // taxAmount += itemTotal * (product.tax || 0) / 100; // REMOVED TAX
+    // PERF-007: one query for all products of the order; stock is locked and re-checked later in deductStock
+    const built = buildOrderItems(validItems, await loadProductsById(validItems, transaction));
+    if (!built.ok) {
+      await transaction.rollback();
+      return res.status(built.status).json({ success: false, message: built.message });
     }
+    const { orderItems, totalPrice } = built;
 
-    // Apply coupon if provided
+    // SEC-008: shared coupon service — ownership/assignment, usage limit, single use, min amount, row lock
     let discountAmount = 0;
     let couponId = null;
 
     if (couponCode) {
-      const coupon = await Coupon.findOne({
-        where: {
-          code: couponCode,
-          isActive: true,
-          validFrom: { [Sequelize.Op.lte]: new Date() },
-          validUntil: { [Sequelize.Op.gte]: new Date() }
-        },
-        transaction
-      });
-
-      if (coupon) {
-        // Check usage limit
-        if (coupon.usageLimit && coupon.usedCount >= coupon.usageLimit) {
-          await transaction.rollback();
-          return res.status(400).json({
-            success: false,
-            message: 'Coupon usage limit reached'
-          });
-        }
-
-        // Check minimum order amount
-        if (coupon.minOrderAmount && totalPrice < coupon.minOrderAmount) {
-          await transaction.rollback();
-          return res.status(400).json({
-            success: false,
-            message: `Minimum order amount of ${coupon.minOrderAmount} required for this coupon`
-          });
-        }
-
-        // Check if user has already used this coupon
-        if (coupon.isSingleUse) {
-          const userCoupon = await UserCoupon.findOne({
-            where: {
-              userId: req.user.id,
-              couponId: coupon.id,
-              isUsed: true
-            },
-            transaction
-          });
-
-          if (userCoupon) {
-            await transaction.rollback();
-            return res.status(400).json({
-              success: false,
-              message: 'Coupon already used'
-            });
-          }
-        }
-
-        // Calculate discount
-        let discount = 0;
-        if (coupon.discountType === 'percentage') {
-          discount = (totalPrice * coupon.discountValue) / 100;
-          
-          // Check for max discount cap
-          // Priority: UserCoupon.maxAmount > Coupon.maxDiscount
-          const userCouponRecord = await UserCoupon.findOne({
-            where: { userId: req.user.id, couponId: coupon.id },
-            transaction
-          });
-          
-          const effectiveMaxDiscount = userCouponRecord?.maxAmount || coupon.maxDiscount;
-          
-          if (effectiveMaxDiscount && discount > effectiveMaxDiscount) {
-            discount = effectiveMaxDiscount;
-          }
-        } else {
-          discount = coupon.discountValue;
-        }
-
-        discountAmount = discount;
-        couponId = coupon.id;
-
-        // Mark coupon as used — update existing assigned userCoupon if present, otherwise create
-        const existingUserCoupon = await UserCoupon.findOne({
-          where: { userId: req.user.id, couponId: coupon.id },
-          transaction
-        });
-
-        if (existingUserCoupon) {
-          await existingUserCoupon.update({ isUsed: true, usedAt: new Date(), orderId: null }, { transaction });
-        } else {
-          await UserCoupon.create({
-            userId: req.user.id,
-            couponId: coupon.id,
-            isUsed: true,
-            usedAt: new Date(),
-            orderId: null // Will be updated after order creation
-          }, { transaction });
-        }
-
-        // Increment coupon usage count
-        await coupon.increment('usedCount', { transaction });
+      try {
+        const reserved = await reserveCoupon(req.user.id, couponCode, totalPrice, transaction);
+        discountAmount = reserved.discount;
+        couponId = reserved.coupon.id;
+      } catch (couponErr) {
+        if (!(couponErr instanceof CouponError)) throw couponErr;
+        await transaction.rollback();
+        return res.status(couponErr.status).json({ success: false, message: couponErr.message });
       }
     }
 
-    // Calculate final amount
-    // Ensure accurate float math
-    const finalAmount = Math.max(0, totalPrice + shippingCost + taxAmount - discountAmount);
+    const finalAmount = computeFinalAmount({ totalPrice, shippingCost, taxAmount, discountAmount });
 
-    // Check if online gifts are enabled (using shopInfo fetched earlier)
-    const enableOnlineGifts = shopInfo ? (shopInfo.enableOnlineGifts !== false) : true;
-
-    // Auto-assign Gift logic for online orders based on cadre
-    let giftScanned = false;
-    let giftStatus = 'pending';
-    let giftId = null;
-
-    if (enableOnlineGifts) {
-      giftScanned = true;
-      const cadre = getGiftCadreByAmount(finalAmount);
-
-      // 100% chance to win for now, or you can keep random. The user said "every order gets a gift" based on cadre.
-      // "0 to 5k naa oru list la irundhu oru gift ... gift varuthu but intha cadre kue suitable ah maathanu."
-      const isWin = true; // Let's make it true for all orders since it's cadre-based now
-      
-      if (isWin) {
-        const gifts = await Gift.findAll({ where: { status: true, cadre }, transaction });
-        if (gifts.length > 0) {
-          const randomGift = gifts[Math.floor(Math.random() * gifts.length)];
-          giftStatus = 'won';
-          giftId = randomGift.id;
-        } else {
-          giftStatus = 'lost';
-        }
-      } else {
-        giftStatus = 'lost';
-      }
-    }
+    // Cadre-based gift for online/COD orders (every order gets a gift of its cadre when online gifts are enabled)
+    const { giftScanned, giftStatus, giftId } = await assignOrderGift({ finalAmount, shopInfo, transaction });
 
     // Generate order number
     const orderNumber = generateOrderNumber();
@@ -320,8 +132,8 @@ export const createOrder = async (req, res) => {
       orderNumber,
       userId: req.user.id,
       orderItems,
-      shippingAddress,
-      billingAddress: billingAddress || shippingAddress,
+      shippingAddress: cleanShipping.address,
+      billingAddress: cleanBilling && cleanBilling.ok ? cleanBilling.address : cleanShipping.address,
       paymentMethod: paymentMethod || 'cod',
       paymentStatus: 'pending',
       orderStatus: 'pending',
@@ -337,46 +149,13 @@ export const createOrder = async (req, res) => {
       giftId
     }, { transaction });
 
-    // Deduct stock per color for all ordered items
-    for (const item of orderItems) {
-      const product = await Product.findByPk(item.productId, { transaction });
-
-      if (product) {
-        const stockObj = safeParseStock(product.stock);
-        console.log(`🔻 Deducting stock: product=${item.productId} colorName=${item.colorName} qty=${item.quantity} stockBefore=`, JSON.stringify(stockObj));
-
-        let updatedStock;
-        if (item.colorName && stockObj[item.colorName] !== undefined) {
-          // Specific color deduction
-          updatedStock = { ...stockObj };
-          updatedStock[item.colorName] = Math.max(0, (Number(updatedStock[item.colorName]) || 0) - item.quantity);
-        } else if (item.colorName) {
-          // colorName provided but not found in stock keys — try case-insensitive match
-          const matchKey = Object.keys(stockObj).find(k => k.toLowerCase() === item.colorName.toLowerCase());
-          updatedStock = { ...stockObj };
-          if (matchKey) {
-            updatedStock[matchKey] = Math.max(0, (Number(updatedStock[matchKey]) || 0) - item.quantity);
-          }
-        } else {
-          // No colorName — deduct from first key or total
-          updatedStock = { ...stockObj };
-          const firstKey = Object.keys(updatedStock)[0];
-          if (firstKey) updatedStock[firstKey] = Math.max(0, (Number(updatedStock[firstKey]) || 0) - item.quantity);
-        }
-
-        const totalRemaining = Object.values(updatedStock).reduce((s, v) => s + (Number(v) || 0), 0);
-        console.log(`✅ Stock after deduction:`, JSON.stringify(updatedStock), `total=${totalRemaining}`);
-
-        // Raw SQL update to bypass Sequelize JSON double-serialization
-        // stock in DB is stored as a plain JSON string
-        await sequelize.query(
-          'UPDATE products SET stock = ?, availability = ? WHERE id = ?',
-          {
-            replacements: [JSON.stringify(updatedStock), totalRemaining > 0 ? 1 : 0, item.productId],
-            transaction
-          }
-        );
-      }
+    // Deduct stock (LOG-002: product rows locked, all lines validated before writing, no clamping at 0)
+    try {
+      await deductStock(orderItems, transaction);
+    } catch (stockErr) {
+      if (!(stockErr instanceof StockError)) throw stockErr;
+      await transaction.rollback();
+      return res.status(400).json({ success: false, message: stockErr.message });
     }
 
     // Update coupon with order ID if used
@@ -415,7 +194,8 @@ export const createOrder = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error while creating order',
-      error: error.message,
+      // SEC-015: internal details only in development
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined,
       stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
     });
   }
@@ -428,8 +208,8 @@ export const createOrder = async (req, res) => {
  */
 export const getOrders = async (req, res) => {
   try {
-    const { page = 1, limit = 10, status } = req.query;
-    const offset = (page - 1) * limit;
+    const { status } = req.query;
+    const { page, limit, offset } = getPagination(req.query, { defaultLimit: 10 }); // PERF-001: capped page size
 
     const where = { userId: req.user.id };
     if (status) where.orderStatus = status;
@@ -512,7 +292,8 @@ export const getOrder = async (req, res) => {
         {
           model: Gift,
           as: 'gift',
-          attributes: ['id', 'productName', 'image', 'price']
+          // LOG-016: the gifts table has no "price" column; requesting it made this endpoint fail for every order
+          attributes: ['id', 'productName', 'image']
         }
       ]
     });
@@ -534,20 +315,22 @@ export const getOrder = async (req, res) => {
         orderItems = [];
       }
     }
+    if (!Array.isArray(orderItems)) orderItems = [];
 
-    // Enrich order items with product details
-    const enrichedItems = await Promise.all(
-      orderItems.map(async (item) => {
-        const product = await Product.findByPk(item.productId, {
+    // Enrich order items with product details (one query for all items)
+    const productIds = [...new Set(orderItems.map(item => item.productId).filter(Boolean))];
+    const products = productIds.length
+      ? await Product.findAll({
+          where: { id: productIds },
           attributes: ['id', 'name', 'slug', 'images', 'colorsAndImages']
-        });
+        })
+      : [];
+    const productById = new Map(products.map(p => [String(p.id), p]));
 
-        return {
-          ...item,
-          product: product || null
-        };
-      })
-    );
+    const enrichedItems = orderItems.map((item) => ({
+      ...item,
+      product: productById.get(String(item.productId)) || null
+    }));
 
     const enrichedOrder = {
       ...order.toJSON(),
@@ -600,70 +383,40 @@ export const cancelOrder = async (req, res) => {
       });
     }
 
+    // LOG-001: decide BEFORE paymentStatus changes whether stock was really deducted
+    // (unpaid online orders never deducted stock, so nothing must be added back)
+    const restoreStock = wasStockDeducted(order);
+
+    // LOG-005: a paid order is NOT marked "refunded" here, because no refund has happened yet.
+    // It stays "paid" + cancelled (shown as "Refund pending") until the refund is actually processed.
+    const refundPending = order.paymentStatus === 'paid';
+
     // Update order status
     await order.update({
       orderStatus: 'cancelled',
-      paymentStatus: order.paymentStatus === 'paid' ? 'refunded' : 'failed'
+      paymentStatus: refundPending ? 'paid' : 'failed',
+      ...GIFT_REVOKED // LOG-021: a cancelled order keeps no gift
     }, { transaction });
-
-    // Restore product stock per color
-    for (const item of order.orderItems) {
-      const product = await Product.findByPk(item.productId, { transaction });
-
-      if (product) {
-        const stockObj = safeParseStock(product.stock);
-        console.log(`🔄 Restoring stock: product=${item.productId} colorName=${item.colorName} qty=${item.quantity} before=`, JSON.stringify(stockObj));
-
-        let restoredStock = { ...stockObj };
-        if (item.colorName && restoredStock[item.colorName] !== undefined) {
-          restoredStock[item.colorName] = (Number(restoredStock[item.colorName]) || 0) + item.quantity;
-        } else if (item.colorName) {
-          const matchKey = Object.keys(restoredStock).find(k => k.toLowerCase() === item.colorName.toLowerCase());
-          if (matchKey) restoredStock[matchKey] = (Number(restoredStock[matchKey]) || 0) + item.quantity;
-          else restoredStock[item.colorName] = item.quantity; // add color key if missing
-        } else {
-          const firstKey = Object.keys(restoredStock)[0];
-          if (firstKey) restoredStock[firstKey] = (Number(restoredStock[firstKey]) || 0) + item.quantity;
-        }
-
-        const totalRestored = Object.values(restoredStock).reduce((s, v) => s + (Number(v) || 0), 0);
-        console.log(`✅ Stock after restore:`, JSON.stringify(restoredStock), `total=${totalRestored}`);
-
-        await sequelize.query(
-          'UPDATE products SET stock = ?, availability = ? WHERE id = ?',
-          {
-            replacements: [JSON.stringify(restoredStock), totalRestored > 0 ? 1 : 0, item.productId],
-            transaction
-          }
-        );
-      }
+    if (refundPending) {
+      console.warn(`[refund-required] order ${order.id} (${order.paymentMethod}) cancelled by customer after payment — refund pending`);
     }
 
-    // Refund coupon if used
-    if (order.couponId) {
-      await UserCoupon.update(
-        { isUsed: false, usedAt: null, orderId: null },
-        {
-          where: {
-            userId: req.user.id,
-            couponId: order.couponId,
-            orderId: order.id
-          },
-          transaction
-        }
-      );
-
-      await Coupon.decrement('usedCount', {
-        where: { id: order.couponId },
-        transaction
-      });
+    // Restore product stock per color (only if it was deducted) — LOG-002: shared, row-locked restore
+    if (restoreStock) {
+      await restoreItemsStock(parseOrderItems(order.orderItems), transaction);
     }
+
+    // Refund coupon if used (LOG-006: shared, idempotent release; usedCount only decremented if released)
+    await releaseOrderCoupon(order, transaction);
 
     await transaction.commit();
 
     res.status(200).json({
       success: true,
-      message: 'Order cancelled successfully',
+      message: refundPending
+        ? 'Order cancelled successfully. Your refund will be processed to the original payment method.'
+        : 'Order cancelled successfully',
+      refundPending,
       data: order
     });
   } catch (error) {
@@ -685,15 +438,17 @@ export const trackOrder = async (req, res) => {
   try {
     const { trackingId } = req.params;
 
+    // SEC-013: public endpoint - ids are validated, and only status and dates are returned (no name, phone or address)
+    if (typeof trackingId !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(trackingId)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+
     const order = await Order.findOne({
       where: { trackingId },
-      include: [
-        {
-          model: User,
-          as: 'user',
-          attributes: ['id', 'name']
-        }
-      ]
+      attributes: ['orderNumber', 'orderStatus', 'estimatedDelivery', 'updatedAt']
     });
 
     if (!order) {
@@ -707,7 +462,6 @@ export const trackOrder = async (req, res) => {
     const trackingInfo = {
       orderNumber: order.orderNumber,
       orderStatus: order.orderStatus,
-      shippingAddress: order.shippingAddress,
       estimatedDelivery: order.estimatedDelivery,
       lastUpdated: order.updatedAt
     };
@@ -795,7 +549,11 @@ export const scanOrderGift = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    const cadre = getGiftCadreByAmount(order.finalAmount);
+    // LOG-021: no gift draw for cancelled orders or online orders that are not paid
+    const scanCheck = canScanOrderGift(order);
+    if (!scanCheck.ok) {
+      return res.status(400).json({ success: false, code: scanCheck.code, message: scanCheck.message });
+    }
 
     if (order.giftScanned) {
       return res.status(200).json({
@@ -805,29 +563,22 @@ export const scanOrderGift = async (req, res) => {
       });
     }
 
-    // 100% chance to win
-    const isWin = true;
-    
-    if (isWin) {
-      // Find a random active gift in the appropriate cadre
-      const gifts = await Gift.findAll({ where: { status: true, cadre } });
-      if (gifts.length > 0) {
-        const randomGift = gifts[Math.floor(Math.random() * gifts.length)];
-        
-        await order.update({
-          giftScanned: true,
-          giftStatus: 'won',
-          giftId: randomGift.id
-        });
+    // 100% chance to win: a random active gift in the order's cadre
+    const randomGift = await drawGiftForAmount(order.finalAmount);
+    if (randomGift) {
+      await order.update({
+        giftScanned: true,
+        giftStatus: 'won',
+        giftId: randomGift.id
+      });
 
-        return res.status(200).json({
-          success: true,
-          alreadyScanned: false,
-          status: 'won',
-          gift: randomGift,
-          message: 'Congratulations! You won a gift.'
-        });
-      }
+      return res.status(200).json({
+        success: true,
+        alreadyScanned: false,
+        status: 'won',
+        gift: randomGift,
+        message: 'Congratulations! You won a gift.'
+      });
     }
 
     // If lost or no active gifts

@@ -24,6 +24,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { getImageUrl } from "@/lib/utils";
 import api from "@/lib/api";
+import { ADMIN_PAGE_SIZE, fetchAllPages } from "@/lib/pagination";
+import { csvCell } from "@/lib/csv";
 
 const PAGE_SIZE_OPTIONS = [15, 30, 45, 100];
 
@@ -108,6 +110,15 @@ const buildDeliveryWhatsAppUrl = (order, deliveryPersonPhone) => {
 };
 
 /* ── badges ── */
+// LOG-008: same transitions as backend/utils/orderStatusFlow.js
+const ORDER_NEXT_STATUS = {
+  pending: ["processing", "cancelled"],
+  processing: ["shipped", "cancelled"],
+  shipped: ["delivered"],
+  delivered: [],
+  cancelled: [],
+};
+
 const STATUS_STYLES = {
   pending:     { bg: "bg-yellow-50",  text: "text-yellow-700",  border: "border-yellow-200"  },
   processing:  { bg: "bg-blue-50",    text: "text-blue-700",    border: "border-blue-200"    },
@@ -124,6 +135,7 @@ const PAYMENT_STYLES = {
   pending:  { bg: "bg-yellow-100", text: "text-yellow-800" },
   failed:   { bg: "bg-red-100",    text: "text-red-800"    },
   refunded: { bg: "bg-blue-100",   text: "text-blue-800"   },
+  "refund pending": { bg: "bg-orange-100", text: "text-orange-800" },
 };
 
 const StatusBadge = ({ status }) => {
@@ -134,9 +146,11 @@ const StatusBadge = ({ status }) => {
     </Badge>
   );
 };
-const PaymentBadge = ({ status }) => {
-  const s = PAYMENT_STYLES[status] || { bg: "bg-gray-100", text: "text-gray-800" };
-  return <Badge variant="secondary" className={`${s.bg} ${s.text} text-xs font-medium capitalize`}>{status}</Badge>;
+// LOG-005: a cancelled order whose payment is still "paid" needs a refund
+const PaymentBadge = ({ status, orderStatus }) => {
+  const key = orderStatus === "cancelled" && status === "paid" ? "refund pending" : status;
+  const s = PAYMENT_STYLES[key] || { bg: "bg-gray-100", text: "text-gray-800" };
+  return <Badge variant="secondary" className={`${s.bg} ${s.text} text-xs font-medium capitalize`}>{key}</Badge>;
 };
 
 /* ── image resolver ── */
@@ -272,6 +286,100 @@ function CancelConfirmDialog({ order, onConfirm, onClose, isLoading }) {
 /* ══════════════════════════════════════════════════════
    ORDER DETAIL MODAL
 ══════════════════════════════════════════════════════ */
+/* ── LOG-022: PhonePe refunds for an order ── */
+function RefundPanel({ order, onPaymentStatusChange }) {
+  const { toast }           = useToast();
+  const [info,   setInfo  ] = useState(null);
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy,   setBusy  ] = useState(false);
+  const online = !!order?.merchantOrderId;
+
+  const load = async (refresh = false) => {
+    try {
+      const res = await api.get(`/payments/refund/${order.id}${refresh ? "?refresh=1" : ""}`);
+      if (res.data?.success) {
+        setInfo(res.data.data);
+        if (res.data.data.paymentStatus && res.data.data.paymentStatus !== order.paymentStatus) {
+          onPaymentStatusChange?.(res.data.data.paymentStatus);
+        }
+        if (refresh) toast({ title: "Refund status updated" });
+      }
+    } catch (e) {
+      if (refresh) toast({ title: "Error", description: e.response?.data?.message || e.message, variant: "destructive" });
+    }
+  };
+
+  useEffect(() => {
+    if (online && ["paid", "refunded"].includes(order.paymentStatus)) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per order
+  }, [order?.id]);
+
+  if (!online || !info) return null;
+  if (!info.canRefund && info.refunds.length === 0) return null;
+
+  const submit = async () => {
+    const value = amount.trim() === "" ? undefined : Number(amount);
+    if (value !== undefined && !(value > 0)) {
+      toast({ title: "Invalid amount", description: "Enter a positive amount or leave it empty for the full balance.", variant: "destructive" });
+      return;
+    }
+    const shown = value ?? info.refundable;
+    if (!window.confirm(`Refund ${fmt(shown)} to the customer through PhonePe? This cannot be undone.`)) return;
+    setBusy(true);
+    try {
+      const res = await api.post(`/payments/refund/${order.id}`, { amount: value, reason });
+      toast({ title: "Refund initiated", description: res.data?.message });
+      setAmount("");
+      setReason("");
+    } catch (e) {
+      toast({ title: "Refund failed", description: e.response?.data?.message || e.message, variant: "destructive" });
+    } finally {
+      setBusy(false);
+      await load();
+    }
+  };
+
+  const stateClass = (s) => (s === "COMPLETED" ? "text-green-700" : s === "FAILED" ? "text-red-700" : "text-orange-700");
+
+  return (
+    <div className="space-y-3 pt-3 border-t border-border/60">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <p className="text-sm font-semibold">Refunds (PhonePe)</p>
+        {info.refunds.length > 0 && (
+          <Button size="sm" variant="outline" onClick={() => load(true)} disabled={busy}>Check status</Button>
+        )}
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-xs">
+        <div><p className="text-muted-foreground">Refunded</p><p className="font-semibold">{fmt(info.refunded)}</p></div>
+        <div><p className="text-muted-foreground">In progress</p><p className="font-semibold">{fmt(info.inProgress)}</p></div>
+        <div><p className="text-muted-foreground">Refundable</p><p className="font-semibold">{fmt(info.refundable)}</p></div>
+      </div>
+      {info.refunds.length > 0 && (
+        <div className="space-y-1">
+          {info.refunds.map((r) => (
+            <div key={r.merchantRefundId} className="flex items-center justify-between gap-2 text-xs p-2 bg-muted/30 rounded border border-border/50 flex-wrap">
+              <span className="font-mono break-all">{r.merchantRefundId}</span>
+              <span>{fmt(r.amount)}</span>
+              <span className={`font-semibold ${stateClass(r.state)}`}>{r.state}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {info.canRefund && info.refundable > 0 && (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            <Input type="number" min="0" step="0.01" placeholder={`Amount (max ${info.refundable})`} value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <Input placeholder="Reason (optional)" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button onClick={submit} disabled={busy}>{busy ? "Refunding…" : "Refund via PhonePe"}</Button>
+          </div>
+          <p className="text-xs text-muted-foreground">Leave the amount empty to refund the full remaining balance.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel }) {
   const [order,   setOrder  ] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -350,14 +458,14 @@ function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel })
 
         {loading ? <ModalSkeleton /> : order && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
               {[
                 { label: "Order Date",     value: fmtDate(order.createdAt || order.created_at) },
                 { label: "Payment Method", value: payMethodLabel },
-                { label: "Payment Status", value: <PaymentBadge status={paymentStatus} /> },
+                { label: "Payment Status", value: <PaymentBadge status={paymentStatus} orderStatus={orderStatus} /> },
                 { label: "Total Amount",   value: <span className="font-bold text-primary">{fmt(finalAmt)}</span> },
               ].map((item, i) => (
-                <div key={i} className="bg-muted/40 rounded-lg p-3 border border-border/60">
+                <div key={i} className="bg-muted/40 rounded-lg p-2.5 sm:p-3 border border-border/60 min-w-0 break-words">
                   <p className="text-xs text-muted-foreground mb-1">{item.label}</p>
                   <div className="font-medium text-sm text-foreground">{item.value}</div>
                 </div>
@@ -366,9 +474,9 @@ function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel })
 
             <Tabs defaultValue="overview">
               <TabsList className="grid grid-cols-3 w-full">
-                <TabsTrigger value="overview">Overview</TabsTrigger>
-                <TabsTrigger value="customer">Customer</TabsTrigger>
-                <TabsTrigger value="items">Items ({countItems(items)})</TabsTrigger>
+                <TabsTrigger value="overview" className="text-xs sm:text-sm px-1 sm:px-3">Overview</TabsTrigger>
+                <TabsTrigger value="customer" className="text-xs sm:text-sm px-1 sm:px-3">Customer</TabsTrigger>
+                <TabsTrigger value="items" className="text-xs sm:text-sm px-1 sm:px-3">Items ({countItems(items)})</TabsTrigger>
               </TabsList>
 
               {/* Overview */}
@@ -385,7 +493,7 @@ function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel })
                         <p className="text-sm font-semibold">{payMethodLabel}</p>
                         <p className="text-xs text-muted-foreground">Payment method</p>
                       </div>
-                      <PaymentBadge status={paymentStatus} />
+                      <PaymentBadge status={paymentStatus} orderStatus={orderStatus} />
                     </div>
                     {(order.merchantOrderId || order.phonePeTransactionId) && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
@@ -403,6 +511,10 @@ function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel })
                         )}
                       </div>
                     )}
+                    <RefundPanel
+                      order={order}
+                      onPaymentStatusChange={(ps) => setOrder((o) => (o ? { ...o, paymentStatus: ps } : o))}
+                    />
                     {order.trackingId && (
                       <div className="flex items-center gap-2 text-sm pt-1">
                         <Truck className="w-4 h-4 text-muted-foreground flex-shrink-0" />
@@ -561,8 +673,8 @@ function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel })
                 </Card>
 
                 <Card>
-                  <CardContent className="py-3 px-4 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                  <CardContent className="py-3 px-4 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <Ticket className="w-4 h-4 text-muted-foreground" />
                       <span className="text-sm font-medium">Loyalty Coupon</span>
                       <span className="text-xs text-muted-foreground">(admin-issued after delivery)</span>
@@ -631,16 +743,16 @@ function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel })
                         const itemQty   = item.quantity || 1;
                         const itemTotal = parseFloat(item.totalPrice || item.total || itemPrice * itemQty || 0);
                         return (
-                          <div key={index} className="flex items-start justify-between p-4 border border-border rounded-lg gap-3 hover:bg-muted/20 transition-colors">
-                            <div className="flex items-start gap-3">
-                              <div className="w-16 h-16 bg-muted rounded-lg flex items-center justify-center overflow-hidden flex-shrink-0 border border-border/40">
+                          <div key={index} className="flex items-start justify-between p-3 sm:p-4 border border-border rounded-lg gap-3 hover:bg-muted/20 transition-colors">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div className="w-12 h-12 sm:w-16 sm:h-16 bg-muted rounded-lg flex items-center justify-center overflow-hidden flex-shrink-0 border border-border/40">
                                 {imgSrc
                                   ? <img src={imgSrc} alt={item.name || "Product"} className="w-full h-full object-cover" onError={(e) => { e.target.style.display = "none"; }} />
                                   : <Package className="h-6 w-6 text-muted-foreground" />
                                 }
                               </div>
-                              <div className="space-y-1">
-                                <h4 className="font-medium text-sm leading-snug">{item.name || item.productName || `Product #${item.productId}`}</h4>
+                              <div className="space-y-1 min-w-0">
+                                <h4 className="font-medium text-sm leading-snug break-words">{item.name || item.productName || `Product #${item.productId}`}</h4>
                                 <div className="text-xs text-muted-foreground space-y-0.5">
                                   {item.code      && <div className="flex items-center gap-1"><Tag className="h-3 w-3" /> Code: {item.code}</div>}
                                   {item.colorName && <div>Color: {item.colorName}</div>}
@@ -688,9 +800,9 @@ function OrderDetailModal({ orderId, onClose, onUpdateStatus, onRequestCancel })
               </TabsContent>
             </Tabs>
 
-            <div className="flex justify-end gap-2 pt-1">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
               <Button variant="outline" onClick={onClose}>Close</Button>
-              {order.orderStatus !== "cancelled" && order.orderStatus !== "delivered" && (
+              {["pending", "processing"].includes(order.orderStatus) && (
                 <Button variant="outline" className="text-destructive border-destructive/30 hover:bg-destructive/5" onClick={() => onRequestCancel(order)}>
                   <XCircle className="w-4 h-4 mr-2" /> Cancel Order
                 </Button>
@@ -744,7 +856,7 @@ export const OrderManagement = () => {
   const fetchOrders = async (page = 1, limit = pageSize) => {
     try {
       setLoading(true);
-      const limitParam = limit === "all" ? 999999 : limit;
+      const limitParam = limit === "all" ? ADMIN_PAGE_SIZE : limit; // PERF-001: server max per request
       const params = new URLSearchParams({
         page: page.toString(), limit: limitParam.toString(),
         sortBy: "created_at", sortOrder: "desc",
@@ -821,6 +933,13 @@ export const OrderManagement = () => {
     }
   };
 
+  // LOG-007: online orders cannot move past "pending" until paid (also enforced by the backend)
+  const awaitingPayment = !!orderToUpdate && orderToUpdate.paymentMethod !== "cod" && orderToUpdate.paymentStatus !== "paid";
+  const isStatusAllowed = (target) => {
+    const from = orderToUpdate?.orderStatus || "pending";
+    return target === from || (ORDER_NEXT_STATUS[from] || []).includes(target);
+  };
+
   const handleUpdateStatus = async () => {
     if (!orderToUpdate || !updateStatus) return;
     if (updateStatus === "shipped" && !deliveryPersonPhone.trim()) {
@@ -848,7 +967,7 @@ export const OrderManagement = () => {
         setOrderToUpdate(null);
       }
     } catch (error) {
-      toast({ title: "Error", description: error.message || "Failed to update", variant: "destructive" });
+      toast({ title: "Error", description: error.response?.data?.message || error.message || "Failed to update", variant: "destructive" });
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -870,22 +989,25 @@ export const OrderManagement = () => {
   const handleExportOrders = async () => {
     try {
       setExporting(true);
-      const params = new URLSearchParams({
-        page: "1", limit: "2000",
-        sortBy: "created_at", sortOrder: "desc",
-      });
-      if (filterStatus !== "all")        params.append("status",        filterStatus);
-      if (filterPaymentMethod !== "all") params.append("paymentMethod", filterPaymentMethod);
-      if (debouncedSearch)               params.append("search",        debouncedSearch);
-      if (dateFrom)                      params.append("dateFrom",      dateFrom);
-      if (dateTo)                        params.append("dateTo",        dateTo);
+      // PERF-001: page through all matching orders (was a single request capped at 2000)
+      const exportData = await fetchAllPages(async (page, limit) => {
+        const params = new URLSearchParams({
+          page: String(page), limit: String(limit),
+          sortBy: "created_at", sortOrder: "desc",
+        });
+        if (filterStatus !== "all")        params.append("status",        filterStatus);
+        if (filterPaymentMethod !== "all") params.append("paymentMethod", filterPaymentMethod);
+        if (searchTerm)                    params.append("search",        searchTerm); // was an undefined variable: export always failed
+        if (dateFrom)                      params.append("dateFrom",      dateFrom);
+        if (dateTo)                        params.append("dateTo",        dateTo);
 
-      const response = await api.get(`/admin/orders?${params}`);
-      if (!response.data.success) throw new Error("Failed to fetch orders");
-      const exportData = response.data.data.orders || [];
+        const response = await api.get(`/admin/orders?${params}`);
+        if (!response.data.success) throw new Error("Failed to fetch orders");
+        return response.data.data.orders || [];
+      });
 
       if (!exportData.length) { toast({ title: "No orders to export", variant: "destructive" }); return; }
-      const esc = (v) => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g,'""')}"` : s; };
+      const esc = csvCell; // SEC-024: formula-safe CSV cell
       const headers = ["Order Number","Customer","Phone","Email","Date","Status","Amount","Payment Method","Payment Status","Items","Tracking ID"].join(",");
       const rows = exportData.map(o => [
         o.orderNumber, getCustomerName(o), getCustomerPhone(o), getCustomerEmail(o),
@@ -942,10 +1064,10 @@ export const OrderManagement = () => {
     {/* Header */}
     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Order Management</h1>
-        <p className="text-muted-foreground">Manage and track all customer orders</p>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Order Management</h1>
+        <p className="text-sm sm:text-base text-muted-foreground">Manage and track all customer orders</p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={handleExportOrders} disabled={loading || !orders.length}>
             <Download className="h-4 w-4 mr-2" /> Export
         </Button>
@@ -956,7 +1078,7 @@ export const OrderManagement = () => {
     </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
         {loading
           ? Array.from({length:8}).map((_,i) => (
               <Card key={i}><CardContent className="p-4">
@@ -967,14 +1089,14 @@ export const OrderManagement = () => {
               </CardContent></Card>
             ))
           : statCards.map((s, i) => (
-              <Card key={i}><CardContent className="p-4">
-                <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${s.bg} ${s.color}`}>
+              <Card key={i}><CardContent className="p-3 sm:p-4">
+                <div className="flex items-center gap-2 sm:gap-3">
+                  <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${s.bg} ${s.color}`}>
                     <s.icon className="h-5 w-5" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs text-muted-foreground">{s.label}</p>
-                    <p className="text-sm font-bold">{s.value}</p>
+                    <p className="text-sm font-bold break-words">{s.value}</p>
                     {/* ── Cancelled sub-line — only on revenue cards ── */}
                     {s.cancelledAmt > 0 && (
                       <p className="text-[10px] text-red-400 flex items-center gap-0.5 mt-0.5 leading-tight">
@@ -991,7 +1113,7 @@ export const OrderManagement = () => {
 
       {/* Filters */}
     <Card>
-        <CardContent className="p-4 space-y-4">
+        <CardContent className="p-3 sm:p-4 space-y-4">
           <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-border/50">
             <Button 
               variant={dateFrom === new Date().toISOString().split('T')[0] && dateTo === new Date().toISOString().split('T')[0] ? "default" : "outline"} 
@@ -1032,17 +1154,17 @@ export const OrderManagement = () => {
             </div>
             
             <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
-              <div className="flex items-center gap-2 bg-background border border-input rounded-md px-2">
+              <div className="flex flex-1 sm:flex-none min-w-[140px] items-center gap-2 bg-background border border-input rounded-md px-2">
                 <span className="text-xs text-muted-foreground">From</span>
-                <Input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className="w-[120px] border-0 h-9 p-0 focus-visible:ring-0 shadow-none text-sm" />
+                <Input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className="w-full sm:w-[120px] min-w-0 border-0 h-9 p-0 focus-visible:ring-0 shadow-none text-sm" />
               </div>
-              <div className="flex items-center gap-2 bg-background border border-input rounded-md px-2">
+              <div className="flex flex-1 sm:flex-none min-w-[140px] items-center gap-2 bg-background border border-input rounded-md px-2">
                 <span className="text-xs text-muted-foreground">To</span>
-                <Input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} className="w-[120px] border-0 h-9 p-0 focus-visible:ring-0 shadow-none text-sm" />
+                <Input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} className="w-full sm:w-[120px] min-w-0 border-0 h-9 p-0 focus-visible:ring-0 shadow-none text-sm" />
               </div>
 
               <Select value={filterPaymentMethod} onValueChange={setFilterPaymentMethod}>
-                <SelectTrigger className="w-[160px]">
+                <SelectTrigger className="flex-1 sm:flex-none min-w-[140px] sm:w-[160px]">
                   <CreditCard className="h-4 w-4 mr-2" /><SelectValue placeholder="Payment Method" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1053,7 +1175,7 @@ export const OrderManagement = () => {
               </Select>
 
               <Select value={filterStatus} onValueChange={setFilterStatus}>
-                <SelectTrigger className="w-[160px]">
+                <SelectTrigger className="flex-1 sm:flex-none min-w-[140px] sm:w-[160px]">
                   <Filter className="h-4 w-4 mr-2" /><SelectValue placeholder="Status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1077,15 +1199,15 @@ export const OrderManagement = () => {
 
       {/* Table */}
     <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 p-4 sm:p-6">
           <div>
-        <CardTitle>Orders</CardTitle>
+        <CardTitle className="text-xl sm:text-2xl">Orders</CardTitle>
             <CardDescription>Showing {orders.length} of {pagination.total} orders</CardDescription>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground whitespace-nowrap">Show:</span>
             <Select value={pageSize.toString()} onValueChange={handlePageSizeChange} disabled={loading}>
-              <SelectTrigger className="w-[100px]"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="w-[80px] sm:w-[100px]"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {[15, 30, 45, 100, "all"].map(s => <SelectItem key={s} value={s.toString()}>{s === "all" ? "All" : s}</SelectItem>)}
               </SelectContent>
@@ -1172,7 +1294,7 @@ export const OrderManagement = () => {
                                 <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide ${isCod ? "bg-orange-100 text-orange-700" : "bg-blue-100 text-blue-700"}`}>
                                   {isCod ? "COD" : (order.paymentMethod || "").toUpperCase()}
                       </span>
-                                <PaymentBadge status={order.paymentStatus} />
+                                <PaymentBadge status={order.paymentStatus} orderStatus={order.orderStatus} />
                               </div>
                               {(order.phonePeTransactionId || order.merchantOrderId) && (
                                 <p className="text-[10px] text-muted-foreground font-mono truncate max-w-[120px]">
@@ -1225,7 +1347,7 @@ export const OrderManagement = () => {
                                     </DropdownMenuItem>
                                   )
                                 )}
-                                {order.orderStatus !== "cancelled" && order.orderStatus !== "delivered" && (
+                                {["pending", "processing"].includes(order.orderStatus) && (
                                   <DropdownMenuItem onClick={() => requestCancel(order)} className="text-destructive focus:text-destructive">
                                     <XCircle className="h-4 w-4 mr-2" /> Cancel Order
                                   </DropdownMenuItem>
@@ -1246,14 +1368,14 @@ export const OrderManagement = () => {
           </div>
 
               {pagination.totalPages > 1 && (
-                <div className="flex items-center justify-between mt-6 px-6 pb-6">
-            <div className="text-sm text-muted-foreground">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-6 px-4 sm:px-6 pb-4 sm:pb-6">
+            <div className="text-sm text-muted-foreground text-center sm:text-left">
                     Showing {pageSize === "all" ? 1 : (pagination.page-1)*pagination.limit+1} to{" "}
                     {pageSize === "all" ? pagination.total : Math.min(pagination.page*pagination.limit, pagination.total)} of {pagination.total} orders
             </div>
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center gap-1 sm:gap-2">
                     <Button variant="outline" size="sm" onClick={() => fetchOrders(pagination.page-1, pageSize)} disabled={pagination.page===1||loading}>
-                      <ChevronLeft className="h-4 w-4 mr-1" /> Previous
+                      <ChevronLeft className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">Previous</span>
               </Button>
               <div className="flex items-center gap-1">
                       {Array.from({length: Math.min(5, pagination.totalPages)}, (_, i) => {
@@ -1269,7 +1391,7 @@ export const OrderManagement = () => {
                 })}
               </div>
                     <Button variant="outline" size="sm" onClick={() => fetchOrders(pagination.page+1, pageSize)} disabled={pagination.page===pagination.totalPages||loading}>
-                      Next <ChevronRight className="h-4 w-4 ml-1" />
+                      <span className="hidden sm:inline">Next</span> <ChevronRight className="h-4 w-4 sm:ml-1" />
               </Button>
             </div>
                     </div>
@@ -1317,12 +1439,19 @@ export const OrderManagement = () => {
             <Select value={updateStatus} onValueChange={setUpdateStatus}>
                 <SelectTrigger><SelectValue placeholder="Select status" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="pending">Pending</SelectItem>
-                <SelectItem value="processing">Processing</SelectItem>
-                <SelectItem value="shipped">Shipped</SelectItem>
-                <SelectItem value="delivered">Delivered</SelectItem>
+                {/* LOG-008: only the current status and the allowed next steps can be chosen (same flow as the server) */}
+                <SelectItem value="pending" disabled={!isStatusAllowed("pending")}>Pending</SelectItem>
+                <SelectItem value="processing" disabled={awaitingPayment || !isStatusAllowed("processing")}>Processing</SelectItem>
+                <SelectItem value="shipped" disabled={awaitingPayment || !isStatusAllowed("shipped")}>Shipped</SelectItem>
+                <SelectItem value="delivered" disabled={awaitingPayment || !isStatusAllowed("delivered")}>Delivered</SelectItem>
               </SelectContent>
             </Select>
+            {awaitingPayment && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                Awaiting payment: this {(orderToUpdate?.paymentMethod || "online").toUpperCase()} order's payment is
+                "{orderToUpdate?.paymentStatus || "pending"}". It can be processed only after the payment is confirmed.
+              </p>
+            )}
           </div>
           {updateStatus === "shipped" && (
             <div className="space-y-2">

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, ModalContent, ModalTitle, ModalTrigger, } from '@/components/ui/modal';
+import { Modal, ModalContent, ModalTitle, ModalDescription, ModalTrigger } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, } from '@/components/ui/command';
 import { SearchIcon, X } from 'lucide-react';
@@ -39,6 +39,7 @@ export function SearchModal({ children, data, onSelect }) {
       <ModalContent className="p-0 gap-0 overflow-hidden max-w-2xl md:top-[15%] md:translate-y-0">
         <VisuallyHidden>
           <ModalTitle>Search</ModalTitle>
+          <ModalDescription>Search products by name</ModalDescription>
         </VisuallyHidden>
         
         {/* Mobile Search Header */}

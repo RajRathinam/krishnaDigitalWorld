@@ -1,0 +1,65 @@
+# Lovable Prompt: KrishnaDigitalWorld Mobile App
+
+## 📝 Project Objective
+Create a premium eCommerce mobile application UI for "KrishnaDigitalWorld" using **React Native** and **NativeWind** (Tailwind CSS). The app should be a mobile counterpart to our existing web platform, supporting both **Android and iOS**.
+
+## 🎨 Theme & Brand Identity (CRITICAL)
+- **Primary Color**: Dark Gray (`#212529` / `hsl(220 10% 15%)`)
+- **Accent Color**: Golden Yellow (`#FFC107` / `hsl(45 95% 50%)`)
+- **Background**: Off-white (`#F8F9FA` / `hsl(0 0% 98%)`)
+- **Typography**: 
+  - Sans-serif: `Inter`
+  - Display/Headings: `Outfit`
+- **Vibe**: Premium, Clean, Modern, and Professional. Use rounded corners (`radius: 12px`), subtle shadows, and smooth transitions.
+
+## 📱 Tech Stack
+- **Framework**: **Expo Go** - *Ensure all components and libraries are compatible with the Expo Go SDK.*
+- **Navigation**: **Expo Router** (File-based routing, modern Expo standard)
+- **Styling**: NativeWind (Tailwind CSS v3+)
+- **Icons**: Lucide React Native or FontAwesome
+
+## 🏗️ Required Screens & Features
+
+### 1. Authentication (OTP Based)
+- Clean, minimal Login screen with Phone Number input.
+- OTP Verification screen with a numeric keyboard and resend timer.
+- "Finish Profile" screen for new users (Name, Email, DOB).
+
+### 2. Home Screen
+- Search bar at the top.
+- **Hero Slider**: Auto-sliding banners for promotions.
+- **Categories Grid**: Circular or square icons for product categories.
+- **Bestsellers / Today's Deals**: Horizontal scrollable product cards.
+- **Flash Sales**: Timer-based countdown section.
+
+### 3. Product Discovery
+- **Listing Page**: Grid view of products with sort/filter modal (Price, Brand, Availability).
+- **Product Details**:
+  - Image Carousel (Pinch to zoom).
+  - Color/Variant selector (Swatches).
+  - Price & Discount badges.
+  - Detailed description and expandable Review section.
+  - Sticky "Add to Cart" and "Buy Now" buttons.
+
+### 4. Cart & Checkout
+- **Cart Page**: List of items with quantity increments/decrements.
+- **Coupon Section**: Input field to apply promotional codes.
+- **Checkout Flow**: 
+  - Single-page or multi-step (Address -> Payment -> Summary).
+  - Support for COD, UPI, and Card UI placeholders.
+
+### 5. Account & Profile
+- User Dashboard with:
+  - Personal Details.
+  - **Orders History**: List of past orders with status tracking.
+  - **Address Book**: Manage multiple saved addresses.
+  - Logout and Privacy Policy links.
+
+## ✨ UX Instructions
+- Use **Bottom Tab Navigation**: Home, Search, Cart, Account.
+- Implement a **Splash Screen** with the "KrishnaDigitalWorld" logo and a clean animation.
+- Ensure all buttons have active/pressed states (using `Pressable` or `TouchableOpacity`).
+- Use "Shimmer" or "Skeleton" loaders for data-fetching states.
+
+---
+**Note**: This is a UI/UX-first prompt. I have the existing Node.js/Sequelize backend ready to be integrated. Focus on building the frontend components and state-handling (Context API or Redux) first.

@@ -5,6 +5,18 @@ export function cn(...inputs) {
     return twMerge(clsx(inputs));
 }
 
+// True when a className string sets its own padding (p-, px-, pt- ...), with or without a breakpoint prefix.
+// UI primitives use it to keep their mobile padding only when the caller did not choose a padding itself,
+// so a caller's "p-0" or "pt-6" is never mixed with a responsive default.
+export function hasPaddingClass(className) {
+    return typeof className === "string" && /(^|\s)([a-z-]+:)*-?p[xytrbl]?-/.test(className);
+}
+
+// True when a className string sets its own font size (text-xs ... text-9xl or text-[..px])
+export function hasTextSizeClass(className) {
+    return typeof className === "string" && /(^|\s)([a-z-]+:)*text-(xs|sm|base|lg|[2-9]?xl|\[\d)/.test(className);
+}
+
 export const getImageUrl = (path) => {
     if (!path) return '';
     if (path.startsWith('http')) return path;

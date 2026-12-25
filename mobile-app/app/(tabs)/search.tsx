@@ -113,7 +113,7 @@ export default function SearchScreen() {
         return [...RECENT_SEARCHES].sort(() => 0.5 - Math.random()).slice(0, 4);
     });
     const [popularProducts, setPopularProducts] = useState<any[]>([]);
-    const inputRef = useRef<TextInput>(null);
+    const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
     // Filter products based on search query
     const filteredProducts = useMemo(() => {
@@ -326,7 +326,7 @@ export default function SearchScreen() {
                         </>
                     }
                     data={[]}
-                    renderItem={null}
+                    renderItem={() => null}
                 />
             )}
         </SafeAreaView>

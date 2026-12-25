@@ -1,0 +1,47 @@
+# TECH-001: every push and pull request runs the automated tests, the admin lint and the production builds.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci
+      - run: npm test            # node:test, no database and no .env needed (tests/setup.js sets what is required)
+      - run: npm audit --audit-level=high
+        continue-on-error: true  # reported, does not block (Dependabot opens the fix PRs)
+
+  admin:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: admin } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: admin/package-lock.json }
+      - run: npm ci
+      - run: npm run lint -- --quiet   # errors fail the build (the 23 warnings are tolerated for now)
+      - run: npm test
+      - run: npm run build
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run lint -- --quiet
+        continue-on-error: true  # 45 unused-variable / react-refresh errors are still to be cleaned (TECH-002); remove this line when done
+      - run: npm run build

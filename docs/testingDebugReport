@@ -1,0 +1,34 @@
+# Testing & Debug Report - KrishnaDigitalWorld
+
+## 🧪 Automated Testing Status
+**Current Coverage: 0%**
+- **Backend**: No unit tests found in `backend/`. No testing framework (Jest/Mocha) is configured in `package.json`.
+- **Frontend**: No unit or component tests (Vitest/Jest) found.
+- **Admin**: No automated tests.
+
+**Impact**: High risk of regression during new feature development or refactoring. Critical business logic (Stock deduction, Coupon calculation, EMI schedules) is currently verified only through manual testing.
+
+## ログ Production Logging & Debugging
+
+### 📁 Debug Logs (Console Statements)
+There is an excessive number of `console.log` statements throughout the applications, many of which expose sensitive API response data:
+- **Frontend**: `TodaysDeals.jsx`, `NewArrivals.jsx`, `BestSellers.jsx` all log full API responses.
+- **Admin**: `OrderManagement.jsx`, `ProductManagement.jsx` log state changes and API results.
+- **Backend**: `server.js`, `orderController.js`, and `productController.js` contain numerous debug logs that should be replaced with a professional logging library (e.g., Winston or Pino).
+
+### 🛠️ Temporary & Debug Scripts
+As noted in the Unused Code Report, the `backend/` root is cluttered with over 20+ scripts used for one-off tasks:
+- `debug_stats.js`
+- `check_admin.js`
+- `syncDatabase.js` (potentially dangerous if run in production)
+
+## 🏗️ Production Readiness Issues
+1. **Error Handling**: Many catch blocks only perform `console.error` and return a generic 500 status without detailed user-friendly messages or proper logging to a persistent store.
+2. **Environment Checks**: Several files (like `CartContext.jsx`) have hardcoded `process.env.NODE_ENV === 'production'` checks but lack a centralized config management.
+3. **Sensitive Info**: Some logs in `authService.js` and `orderController.js` might leak partial user data if not cleaned.
+
+## ✅ Recommendations
+1. **Implement Testing**: Start with **Vitest** for frontend/admin and **Jest/Supertest** for backend API endpoints. Prioritize the `Order` and `Payment` logic.
+2. **Standardize Logging**: Replace `console.log` with a structured logger. Use levels (`info`, `warn`, `error`, `debug`) to filter output in production.
+3. **Clean Root**: Move all maintenance scripts into `backend/scripts/maintenance/` and ensure they are not accessible via standard npm scripts unless explicitly needed.
+4. **CI/CD Integration**: Add linting and test stages to the deployment pipeline to prevent production-unsafe code (like debug logs) from being merged.

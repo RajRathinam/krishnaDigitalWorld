@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeft, Bell, Truck, PackageCheck, PackageSearch, Ticket } from 'lucide-react-native';
+import { ChevronLeft, Bell, Truck, PackageCheck, PackageSearch, Ticket, Megaphone } from 'lucide-react-native';
+import { Image } from 'expo-image';
+import { openNotificationTarget } from '@/services/notifications';
 import Header from '@/components/Header';
-import { useNavigation, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { notificationApi } from '@/services/api';
 
 const ICONS: Record<string, { icon: any; color: string; bg: string }> = {
@@ -11,6 +14,7 @@ const ICONS: Record<string, { icon: any; color: string; bg: string }> = {
   order_delivered: { icon: PackageCheck, color: '#16A34A', bg: '#F0FDF4' },
   order_status: { icon: PackageSearch, color: '#D97706', bg: '#FFFBEB' },
   coupon: { icon: Ticket, color: '#DB2777', bg: '#FDF2F8' },
+  custom: { icon: Megaphone, color: '#7C3AED', bg: '#F5F3FF' },
 };
 
 const formatDate = (dateStr?: string) => {
@@ -28,7 +32,6 @@ const formatDate = (dateStr?: string) => {
 };
 
 export default function NotificationsScreen() {
-  const navigation = useNavigation();
   const router = useRouter();
   const [notifications, setNotifications] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,12 +75,8 @@ export default function NotificationsScreen() {
       }
     }
 
-    const data = notification.data || {};
-    if (data.orderId) {
-      router.push(`/account/orders/${data.orderId}`);
-    } else if (notification.type === 'coupon' || data.couponId) {
-      router.push('/account/coupons');
-    }
+    // custom notifications without a link just get marked read (we are already on this list)
+    openNotificationTarget(router, notification.data || {}, notification.type === 'custom' ? undefined : notification.type);
   };
 
   return (
@@ -85,7 +84,7 @@ export default function NotificationsScreen() {
       <Header />
       <View className="flex-row items-center justify-between p-4 pb-0 mb-2">
         <View className="flex-row items-center">
-          <TouchableOpacity onPress={() => navigation.goBack()} className="mr-4 p-2 bg-white rounded-full shadow-sm">
+          <TouchableOpacity onPress={() => goBack('/(tabs)')} className="mr-4 p-2 bg-white rounded-full shadow-sm">
             <ChevronLeft size={20} color="#111827" />
           </TouchableOpacity>
           <Text className="text-xl font-bold text-gray-900">Notifications</Text>
@@ -135,9 +134,16 @@ export default function NotificationsScreen() {
                     </Text>
                     {!n.isRead && <View className="w-2 h-2 rounded-full bg-yellow-500" />}
                   </View>
-                  <Text className="text-xs text-gray-500 mt-0.5" numberOfLines={2}>
+                  <Text className="text-xs text-gray-500 mt-0.5" numberOfLines={n.type === 'custom' ? 6 : 2}>
                     {n.body}
                   </Text>
+                  {typeof n.data?.imageUrl === 'string' && n.data.imageUrl.startsWith('https://') && (
+                    <Image
+                      source={{ uri: n.data.imageUrl }}
+                      style={{ width: '100%', height: 140, borderRadius: 8, marginTop: 6 }}
+                      contentFit="cover"
+                    />
+                  )}
                   <Text className="text-[11px] text-gray-400 mt-1">
                     {formatDate(n.createdAt || n.created_at)}
                   </Text>

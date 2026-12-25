@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { useNavigate, useLocation, Outlet } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { AdminCollapsibleSidebar } from "@/components/AdminCollapsibleSidebar";
-import { Bell, Search, Loader2 } from "lucide-react";
+import { AdminCommandSearch } from "@/components/AdminCommandSearch";
+import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -17,18 +18,32 @@ import { LogOut, Store } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { PageSkeleton } from "@/components/skeletons/PageSkeleton";
+import { useIsBelowMd } from "@/hooks/use-media-query";
 const Admin = () => {
     const { user, loading } = useAuth();
     const navigate = useNavigate();
     const location = useLocation();
 
-    const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+    // TECH-002: the saved sidebar state is read once when the state is created (no setState inside an effect, no extra render)
+    const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem("adminSidebarCollapsed") === "true");
 
-    // Persist sidebar state
+    // Phones/small tablets (below Tailwind `md`): the sidebar is an off-canvas drawer opened from the header menu button
+    const isBelowMd = useIsBelowMd();
+    const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+    const mobileNavOpen = isBelowMd && isMobileNavOpen;
+
+    // While the drawer is open: lock page scroll and let Escape close it
     useEffect(() => {
-        const savedState = localStorage.getItem("adminSidebarCollapsed");
-        if (savedState) setIsSidebarCollapsed(savedState === "true");
-    }, []);
+        if (!mobileNavOpen) return undefined;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        const onKeyDown = (e) => { if (e.key === "Escape") setIsMobileNavOpen(false); };
+        window.addEventListener("keydown", onKeyDown);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            window.removeEventListener("keydown", onKeyDown);
+        };
+    }, [mobileNavOpen]);
 
     const toggleSidebar = () => {
         const newState = !isSidebarCollapsed;
@@ -96,6 +111,16 @@ const Admin = () => {
             return "Categories";
         if (path.includes('/gifts'))
             return "Gifts";
+        if (path.includes('/gift-cadres'))
+            return "Gift Cadres & QR";
+        if (path.includes('/advertisements'))
+            return "Advertisements";
+        if (path.includes('/offline-claims'))
+            return "Gift Claims";
+        if (path.includes('/push-notifications'))
+            return "Push Notifications";
+        if (path.includes('/festival-themes'))
+            return "Festival Themes";
         return "Dashboard";
     };
     const getActiveSection = () => {
@@ -110,6 +135,10 @@ const Admin = () => {
             return 'orders';
         if (path.includes('/birthdays'))
             return 'birthdays';
+        if (path.includes('/push-notifications'))
+            return 'push-notifications';
+        if (path.includes('/festival-themes'))
+            return 'festival-themes';
         if (path.includes('/user-coupons'))
             return 'user-coupons';
         if (path.includes('/settings'))
@@ -122,29 +151,56 @@ const Admin = () => {
             return 'categories';
         if (path.includes('/gifts'))
             return 'gifts';
+        if (path.includes('/gift-cadres'))
+            return 'gift-cadres';
         return 'overview';
     };
-    return (<div className="min-h-screen bg-muted/40">
-        {/* Collapsible Sidebar */}
+    return (<div className="min-h-screen bg-background overflow-x-hidden">
+        {/* Mobile drawer backdrop */}
+        {mobileNavOpen && (
+            <div
+                className="fixed inset-0 z-40 bg-black/50 md:hidden"
+                onClick={() => setIsMobileNavOpen(false)}
+                aria-hidden="true"
+            />
+        )}
+
+        {/* Collapsible Sidebar (desktop) / off-canvas drawer (mobile) */}
         <AdminCollapsibleSidebar
             activeSection={getActiveSection()}
             showFooter={false}
             isCollapsed={isSidebarCollapsed}
             toggleSidebar={toggleSidebar}
+            isMobile={isBelowMd}
+            mobileOpen={mobileNavOpen}
+            onMobileClose={() => setIsMobileNavOpen(false)}
         />
 
-        {/* Main content area with dynamic left margin */}
-        <div className={`transition-all duration-300 ease-in-out ${isSidebarCollapsed ? 'ml-[60px]' : 'ml-64'}`}>
+        {/* Main content area: no left margin on mobile, sidebar width from md up */}
+        <div className={`min-w-0 transition-all duration-300 ease-in-out ${isSidebarCollapsed ? 'md:ml-[60px]' : 'md:ml-64'}`}>
             {/* Top bar */}
-            <header className="sticky top-0 z-30 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b px-6 py-3 flex items-center justify-between shadow-sm">
-                <h1 className="text-lg font-semibold">{getPageTitle()}</h1>
+            <header className="sticky top-0 z-30 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 border-b px-3 sm:px-6 py-2 sm:py-3 flex items-center justify-between gap-2 shadow-sm">
+                <div className="flex items-center gap-2 min-w-0">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className="md:hidden h-9 w-9 shrink-0"
+                        onClick={() => setIsMobileNavOpen(true)}
+                        aria-label="Open menu"
+                    >
+                        <Menu className="h-5 w-5" />
+                    </Button>
+                    <span className="hidden sm:block h-6 w-1 rounded-full bg-gradient-to-b from-primary to-amber-400 shrink-0" aria-hidden="true" />
+                    <h1 className="text-base sm:text-lg font-semibold truncate">{getPageTitle()}</h1>
+                </div>
 
-                <div className="flex items-center gap-4 ml-auto">
+                <div className="flex items-center gap-2 sm:gap-4 ml-auto shrink-0">
+                    <AdminCommandSearch />
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button variant="ghost" className="flex items-center gap-2 px-2 py-1.5 h-auto">
                                 <Avatar className="h-8 w-8">
-                                    <AvatarFallback className="bg-primary text-primary-foreground">{getUserInitials()}</AvatarFallback>
+                                    <AvatarFallback className="bg-gradient-to-br from-primary to-violet-500 text-primary-foreground font-semibold">{getUserInitials()}</AvatarFallback>
                                 </Avatar>
                                 <div className="flex flex-col items-start overflow-hidden hidden sm:flex">
                                     <span className="text-sm font-medium truncate w-32 text-left">{getUserDisplayName()}</span>
@@ -175,7 +231,7 @@ const Admin = () => {
             </header>
 
             {/* Page content - This is where nested routes will render */}
-            <main className="p-6">
+            <main className="p-3 sm:p-4 md:p-6 min-w-0">
                 <ErrorBoundary>
                     <Outlet />
                 </ErrorBoundary>

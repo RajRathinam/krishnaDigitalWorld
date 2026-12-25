@@ -22,16 +22,17 @@ import {
 } from '../middleware/validation.js';
 import { authenticate } from '../middleware/auth.js';
 import { uploadSingleImage, processUploadedFiles, handleUploadError } from '../middleware/upload.js';
-import { authLimiter, otpLimiter } from '../middleware/rateLimiter.js';
+import { otpSendIpLimiter, otpSendPhoneLimiter, otpVerifyLimiter } from '../middleware/rateLimiter.js';
 
 const router = express.Router();
 
 // Public routes
-router.post('/register', validateRegistrationData, register);
-router.post('/verify-otp', validateOTPData, verifyOTP);
-router.post('/login', validateLoginData, login);
-router.post('/verify-login', validateOTPData, verifyLogin);
-router.post('/resend-otp', otpLimiter, validateResendOTPData, resendOTPController);
+// SEC-004: every route that sends an OTP SMS is limited per IP and per phone number
+router.post('/register', otpSendIpLimiter, otpSendPhoneLimiter, validateRegistrationData, register);
+router.post('/verify-otp', otpVerifyLimiter, validateOTPData, verifyOTP);
+router.post('/login', otpSendIpLimiter, otpSendPhoneLimiter, validateLoginData, login);
+router.post('/verify-login', otpVerifyLimiter, validateOTPData, verifyLogin);
+router.post('/resend-otp', otpSendIpLimiter, otpSendPhoneLimiter, validateResendOTPData, resendOTPController);
 
 // Protected routes
 router.post('/logout', authenticate, logout);

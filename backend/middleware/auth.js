@@ -1,81 +1,60 @@
 // middleware/auth.js
-import jwt from 'jsonwebtoken'; // Add this import
-import { verifyToken, decodeToken } from '../utils/jwt.js';
+import { verifyToken } from '../utils/jwt.js';
+import { isTokenRevoked } from '../utils/tokenRevocation.js'; // SEC-011
 import { User } from '../models/index.js';
+
+/**
+ * SEC-010: the token is read only from "Authorization: Bearer <token>" or the auth cookie.
+ * It is NOT accepted from the request body or the query string (those end up in access logs, browser history and Referer headers).
+ */
+export const extractToken = (req) => {
+  const header = req.headers?.authorization;
+  if (typeof header === 'string' && header.startsWith('Bearer ')) {
+    const t = header.substring(7).trim();
+    if (t) return t;
+  }
+  const cookieToken = req.cookies?.token;
+  return typeof cookieToken === 'string' && cookieToken ? cookieToken : null;
+};
 
 /**
  * Authentication middleware
  * Verifies JWT token and attaches user to request
+ * (SEC-010: no token, header, cookie or decoded-payload logging; failures log only the reason)
  */
 export const authenticate = async (req, res, next) => {
   try {
-    console.log('=== AUTHENTICATE MIDDLEWARE ===');
-    console.log('Request URL:', req.originalUrl);
-    console.log('Request method:', req.method);
-    
-    // Get token from header, body, or cookie
-    let token =
-      req.headers?.authorization ||
-      req.body?.token ||
-      req.query?.token;
-    
-    console.log('Raw Authorization header:', req.headers.authorization);
-    console.log('Raw cookies:', req.cookies);
-    
-    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-      token = req.headers.authorization.substring(7);
-      console.log('Token extracted from Bearer header');
-    } else if (req.cookies && req.cookies.token) {
-      token = req.cookies.token;
-      console.log('Token extracted from cookies');
-    }
-
-    console.log('Token extracted:', token ? `${token.substring(0, 20)}...` : 'NO TOKEN');
+    const token = extractToken(req);
 
     if (!token) {
-      console.log('ERROR: No token provided');
       return res.status(401).json({
         success: false,
         message: 'Access denied. No token provided.'
       });
     }
 
-    // First try to decode to see what's in the token
-    try {
-      const decodedWithoutVerify = jwt.decode(token);
-      console.log('Token decoded (without verification):', decodedWithoutVerify);
-    } catch (decodeError) {
-      console.log('Cannot decode token:', decodeError.message);
+    const decoded = verifyToken(token);
+
+    // SEC-011: a token that was logged out / revoked is refused even though it has not expired
+    if (await isTokenRevoked(decoded)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session ended. Please login again.'
+      });
     }
 
-    // Verify token
-    console.log('Attempting to verify token...');
-    const decoded = verifyToken(token);
-    console.log('Token verified successfully:', decoded);
-    
     // Check if user still exists
-    console.log('Looking for user with ID:', decoded.userId);
     const user = await User.findByPk(decoded.userId);
-    
+
     if (!user) {
-      console.log('ERROR: User not found for ID:', decoded.userId);
       return res.status(401).json({
         success: false,
         message: 'User no longer exists.'
       });
     }
 
-    console.log('User found:', {
-      id: user.id,
-      name: user.name,
-      role: user.role,
-      isActive: user.isActive,
-      isVerified: user.isVerified
-    });
-
     // Check if user is active
     if (!user.isActive) {
-      console.log('ERROR: User account is inactive');
       return res.status(401).json({
         success: false,
         message: 'Account is deactivated.'
@@ -90,27 +69,22 @@ export const authenticate = async (req, res, next) => {
       role: user.role,
       isVerified: user.isVerified
     };
-    
-    console.log('=== AUTHENTICATION SUCCESSFUL ===');
-    console.log('User attached to request:', req.user);
-    
+    req.token = decoded; // SEC-011: the verified payload (jti, iatMs, exp) for logout
+
     next();
   } catch (error) {
-    console.error('=== AUTHENTICATION FAILED ===');
-    console.error('Error:', error.message);
-    console.error('Error stack:', error.stack);
-    
+    console.warn(`[auth] ${req.method} ${String(req.originalUrl).split('?')[0]} rejected: ${error.message}`);
+
     let message = 'Invalid or expired token.';
     if (error.message === 'Token expired') {
       message = 'Token expired. Please login again.';
     } else if (error.message === 'Invalid token') {
       message = 'Invalid token format.';
     }
-    
+
     return res.status(401).json({
       success: false,
-      message: message,
-      debug: process.env.NODE_ENV === 'development' ? error.message : undefined
+      message: message
     });
   }
 };
@@ -121,28 +95,18 @@ export const authenticate = async (req, res, next) => {
  */
 export const optionalAuthenticate = async (req, res, next) => {
   try {
-    // Get token from header, body, or cookie
-    let token =
-      req.headers?.authorization ||
-      req.body?.token ||
-      req.query?.token;
-    
-    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-      token = req.headers.authorization.substring(7);
-    } else if (req.cookies && req.cookies.token) {
-      token = req.cookies.token;
-    }
+    const token = extractToken(req);
 
     if (!token) {
       return next(); // No token, continue without user
     }
 
-    // Verify token
     const decoded = verifyToken(token);
-    
+    if (await isTokenRevoked(decoded)) return next(); // SEC-011: revoked token = anonymous
+
     // Check if user still exists
     const user = await User.findByPk(decoded.userId);
-    
+
     if (user && user.isActive) {
       // Attach user to request
       req.user = {
@@ -153,7 +117,7 @@ export const optionalAuthenticate = async (req, res, next) => {
         isVerified: user.isVerified
       };
     }
-    
+
     next();
   } catch (error) {
     // Invalid token, continue without user
@@ -175,11 +139,18 @@ export const requireVerified = (req, res, next) => {
 };
 
 /**
- * Customer middleware
- * Checks if user has customer role
+ * Roles that can shop on the store (web + mobile app): customer accounts, and also admin/subadmin, so staff use
+ * their one account on the store too and never need a separate customer signup.
+ */
+export const SHOPPER_ROLES = ['customer', 'admin', 'subadmin'];
+export const isShopperRole = (role) => SHOPPER_ROLES.includes(role);
+
+/**
+ * Store (shopper) middleware: cart, orders, profile, reviews, coupons.
+ * Allows customer, admin and subadmin. Admin-panel routes keep using requireAdmin / requirePermission.
  */
 export const requireCustomer = (req, res, next) => {
-  if (!req.user || req.user.role !== 'customer') {
+  if (!req.user || !isShopperRole(req.user.role)) {
     return res.status(403).json({
       success: false,
       message: 'Access denied. Customer account required.'
@@ -189,10 +160,10 @@ export const requireCustomer = (req, res, next) => {
 };
 
 /**
- * Verified customer middleware
+ * Verified shopper middleware (same roles as requireCustomer)
  */
 export const requireVerifiedCustomer = (req, res, next) => {
-  if (!req.user || req.user.role !== 'customer') {
+  if (!req.user || !isShopperRole(req.user.role)) {
     return res.status(403).json({
       success: false,
       message: 'Access denied. Customer account required.'

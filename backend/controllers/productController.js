@@ -1,9 +1,15 @@
-import { Product, Category, Brand, Review, User, Model, sequelize, Sequelize } from '../models/index.js';
+import { adminOnlyAction } from '../middleware/permissions.js'; // SEC-017
+import { Product, Category, Brand, Review, User, Model, Order, sequelize, Sequelize } from '../models/index.js';
 import { generateProductSlug } from '../utils/slugGenerator.js';
-import { deleteImages } from '../middleware/upload.js';
+import { deleteImages, toUploadPublicId } from '../middleware/upload.js';
 import { processProductImage, deleteFile } from '../utils/imageProcessor.js';
+import { parseStock } from '../utils/stockService.js';
+import { normalizeStockMap, checkPricing, PRODUCT_READONLY_FIELDS } from '../utils/productValidation.js';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { getPagination, getPaginationFor, isStaff } from '../utils/pagination.js';
+import { createTtlCache } from '../utils/ttlCache.js'; // PERF-002
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,11 +19,19 @@ const __dirname = path.dirname(__filename);
  * @route   GET /api/products
  * @access  Public
  */
+// PERF-002: filter facets (price range, subcategories) and the admin statistics change rarely, so they are kept for a few minutes
+const facetCache = createTtlCache({ ttlMs: 5 * 60 * 1000, maxEntries: 300 });
+const statsCache = createTtlCache({ ttlMs: 60 * 1000, maxEntries: 5 });
+export const _productCaches = { facetCache, statsCache }; // tests
+/** after any product write the listing facets and admin statistics are recomputed on the next request */
+const invalidateProductCaches = () => { facetCache.clear(); statsCache.clear(); };
+
+// escape % and _ so a search text is always taken literally by LIKE
+const likeEscape = (s) => String(s).replace(/[\\%_]/g, (ch) => '\\' + ch);
+
 export const getProducts = async (req, res) => {
   try {
     const {
-      page = 1,
-      limit = 20,
       categoryId,
       categorySlug,
       subcategory, // Changed from subcategoryId to subcategory (string)
@@ -35,11 +49,17 @@ export const getProducts = async (req, res) => {
       includeStats
     } = req.query;
 
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getPaginationFor(req, 20); // PERF-001: capped page size
+
+    // PERF-002: only staff may ask for deactivated products or the statistics (anonymous callers got both before: the statistics
+    // loaded every product row, and deactivated products were exposed)
+    const staff = isStaff(req.user);
+    const wantInactive = includeInactive === 'true' && staff;
+    const wantStats = includeStats === 'true' && staff;
 
     // Build where clause
     // includeInactive=true is used by the admin to fetch all products regardless of active status
-    const where = includeInactive === 'true' ? {} : { isActive: true };
+    const where = wantInactive ? {} : { isActive: true };
 
     // Allow filtering by category by id or slug
     if (categoryId) where.categoryId = categoryId;
@@ -58,20 +78,25 @@ export const getProducts = async (req, res) => {
       if (maxPrice) where.price[Sequelize.Op.lte] = parseFloat(maxPrice);
     }
 
-    // Compute global price range
-    const priceRangeResult = await Product.findOne({
+    // Compute global price range (cached 5 minutes per filter combination)
+    const facetBase = JSON.stringify({ categoryId, categorySlug, subcategory, brandId, minPrice, maxPrice, availability, isFeatured, wantInactive });
+    const priceRangeResult = await facetCache.wrap('price:' + facetBase, () => Product.findOne({
       where,
       attributes: [
         [Sequelize.fn('MIN', Sequelize.col('price')), 'minPrice'],
         [Sequelize.fn('MAX', Sequelize.col('price')), 'maxPrice']
       ],
       raw: true
-    });
+    }));
     const computedMinPrice = priceRangeResult ? parseFloat(priceRangeResult.minPrice || 0) : 0;
     const computedMaxPrice = priceRangeResult ? parseFloat(priceRangeResult.maxPrice || 0) : 0;
 
-    if (search) {
-      const searchLower = search.toLowerCase().trim();
+    // PERF-002: the search text is trimmed, limited to 100 characters, must have at least 2 characters (a single letter matched
+    // almost every product through 9 leading-wildcard LIKEs) and its % and _ are taken literally
+    const searchText = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+    if (searchText.length >= 2) {
+      const searchLower = searchText.toLowerCase();
+      const likeText = likeEscape(searchText);
 
       // Keyword mapping for better results
       const keywordMap = {
@@ -96,15 +121,15 @@ export const getProducts = async (req, res) => {
 
       // Build complex OR query
       where[Sequelize.Op.or] = [
-        { name: { [Sequelize.Op.like]: `%${search}%` } },
-        { code: { [Sequelize.Op.like]: `%${search}%` } },
-        { description: { [Sequelize.Op.like]: `%${search}%` } },
-        { sku: { [Sequelize.Op.like]: `%${search}%` } },
-        { variant: { [Sequelize.Op.like]: `%${search}%` } },
-        { subcategory: { [Sequelize.Op.like]: `%${search}%` } },
-        Sequelize.where(Sequelize.cast(Sequelize.col('Product.keywords'), 'CHAR'), { [Sequelize.Op.like]: `%${search}%` }),
-        { '$category.name$': { [Sequelize.Op.like]: `%${search}%` } },
-        { '$brand.name$': { [Sequelize.Op.like]: `%${search}%` } }
+        { name: { [Sequelize.Op.like]: `%${likeText}%` } },
+        { code: { [Sequelize.Op.like]: `%${likeText}%` } },
+        { description: { [Sequelize.Op.like]: `%${likeText}%` } },
+        { sku: { [Sequelize.Op.like]: `%${likeText}%` } },
+        { variant: { [Sequelize.Op.like]: `%${likeText}%` } },
+        { subcategory: { [Sequelize.Op.like]: `%${likeText}%` } },
+        Sequelize.where(Sequelize.cast(Sequelize.col('Product.keywords'), 'CHAR'), { [Sequelize.Op.like]: `%${likeText}%` }),
+        { '$category.name$': { [Sequelize.Op.like]: `%${likeText}%` } },
+        { '$brand.name$': { [Sequelize.Op.like]: `%${likeText}%` } }
       ];
 
       // Add mapped keywords to search if any
@@ -114,9 +139,10 @@ export const getProducts = async (req, res) => {
         // Let's iterate and add simple name matches for mapped terms
         searchTerms.forEach(term => {
           if (term !== searchLower) {
-            where[Sequelize.Op.or].push({ name: { [Sequelize.Op.like]: `%${term}%` } });
-            where[Sequelize.Op.or].push({ description: { [Sequelize.Op.like]: `%${term}%` } });
-            where[Sequelize.Op.or].push({ subcategory: { [Sequelize.Op.like]: `%${term}%` } });
+            const likeTerm = likeEscape(term);
+            where[Sequelize.Op.or].push({ name: { [Sequelize.Op.like]: `%${likeTerm}%` } });
+            where[Sequelize.Op.or].push({ description: { [Sequelize.Op.like]: `%${likeTerm}%` } });
+            where[Sequelize.Op.or].push({ subcategory: { [Sequelize.Op.like]: `%${likeTerm}%` } });
           }
         });
       }
@@ -161,7 +187,7 @@ export const getProducts = async (req, res) => {
     });
 
     // Get unique subcategories for the filtered products
-    const uniqueSubcategories = await Product.findAll({
+    const uniqueSubcategories = await facetCache.wrap('subs:' + facetBase + '|' + (searchText.length >= 2 ? searchText.toLowerCase() : ''), () => Product.findAll({
       where,
       include: [
         { model: Category, as: 'category', attributes: [] },
@@ -169,35 +195,42 @@ export const getProducts = async (req, res) => {
       ],
       attributes: [[Sequelize.fn('DISTINCT', Sequelize.col('subcategory')), 'subcategory']],
       raw: true
-    }).then(results => results.filter(r => r.subcategory).map(r => r.subcategory));
+    }).then(results => results.filter(r => r.subcategory).map(r => r.subcategory)));
 
     let adminStats = null;
-    if (includeStats === 'true') {
-      const allProducts = await Product.findAll({
-        attributes: ['isActive', 'isFeatured', 'isBestSeller', 'isDealOfTheDay', 'stock'],
-      });
-      
-      let outOfStock = 0;
-      allProducts.forEach(p => {
-        let stockObj = p.stock || {};
-        if (typeof stockObj === 'string') {
-          try { stockObj = JSON.parse(stockObj); } catch(e) {}
-        }
-        let totalStock = 0;
-        if (stockObj && stockObj.options && Array.isArray(stockObj.options)) {
-          totalStock = stockObj.options.reduce((sum, opt) => sum + (parseInt(opt.quantity) || 0), 0);
-        }
-        if (totalStock <= 0) outOfStock++;
-      });
+    if (wantStats) {
+      // PERF-002: counted in SQL (one query) and kept 60 seconds; only the stock column of every product is read for "out of stock"
+      adminStats = await statsCache.wrap('adminStats', async () => {
+        const counts = await Product.findOne({
+          attributes: [
+            [Sequelize.fn('COUNT', Sequelize.col('id')), 'total'],
+            [Sequelize.fn('SUM', Sequelize.col('is_active')), 'active'],
+            [Sequelize.fn('SUM', Sequelize.col('is_featured')), 'featured'],
+            [Sequelize.fn('SUM', Sequelize.col('isBestSeller')), 'bestSellers'],
+            [Sequelize.fn('SUM', Sequelize.col('isDealOfTheDay')), 'dealOfDay']
+          ],
+          raw: true
+        });
+        const stockRows = await Product.findAll({ attributes: ['stock'], raw: true });
 
-      adminStats = {
-        total: allProducts.length,
-        active: allProducts.filter(p => p.isActive).length,
-        featured: allProducts.filter(p => p.isFeatured).length,
-        bestSellers: allProducts.filter(p => p.isBestSeller).length,
-        dealOfDay: allProducts.filter(p => p.isDealOfTheDay).length,
-        outOfStock
-      };
+        // LOG-019: stock is stored as { colour: quantity } (the old code looked for stock.options[], which never exists, so every
+        // product was counted as out of stock). The legacy { options: [{ quantity }] } shape is still understood.
+        const totalStockOf = (rawStock) => {
+          const s = parseStock(rawStock);
+          if (Array.isArray(s.options)) return s.options.reduce((sum, opt) => sum + (parseInt(opt && opt.quantity) || 0), 0);
+          return Object.values(s).reduce((sum, qty) => sum + (Number(qty) > 0 ? Number(qty) : 0), 0);
+        };
+        const outOfStock = stockRows.filter((p) => totalStockOf(p.stock) <= 0).length;
+
+        return {
+          total: Number(counts.total) || 0,
+          active: Number(counts.active) || 0,
+          featured: Number(counts.featured) || 0,
+          bestSellers: Number(counts.bestSellers) || 0,
+          dealOfDay: Number(counts.dealOfDay) || 0,
+          outOfStock
+        };
+      });
     }
 
     res.status(200).json({
@@ -305,7 +338,8 @@ export const getProduct = async (req, res) => {
 
     // Get related reviews
     const reviews = await Review.findAll({
-      where: { productId: product.id, isActive: true },
+      // LOG-014: only published reviews (same rule as the rating / statistics); hidden ones stay off the page
+      where: { productId: product.id, isActive: true, isApproved: true },
       attributes: ['id', 'rating', 'comment', 'helpfulCount', 'created_at'],
       include: [{
         model: User,
@@ -374,19 +408,21 @@ export const getProductsByCategory = async (req, res) => {
   try {
     const { categorySlug } = req.params;
     const {
-      page = 1,
-      limit = 20,
       subcategory,
       brandId,
       minPrice,
       maxPrice,
-      search,
       sortBy = 'created_at',
       sortOrder = 'desc',
-      availability
+      availability,
+      isBestSeller,      // LOG-018: were referenced below but never read → every call returned 500
+      isDealOfTheDay
     } = req.query;
 
-    const offset = (page - 1) * limit;
+    // SEC-006: search must be a plain string (arrays/objects from ?search[]=… are ignored), bounded length
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
+
+    const { page, limit, offset } = getPagination(req.query, { defaultLimit: 20 }); // PERF-001: capped page size
 
     // Find category by slug
     const category = await Category.findOne({
@@ -448,10 +484,12 @@ export const getProductsByCategory = async (req, res) => {
         { description: { [Sequelize.Op.like]: `%${search}%` } },
         { sku: { [Sequelize.Op.like]: `%${search}%` } },
         { variant: { [Sequelize.Op.like]: `%${search}%` } },
+        // SEC-006: the user's text is passed through sequelize.escape() — never concatenated raw into SQL
         // Search in keywords JSON array
-        Sequelize.literal(`JSON_SEARCH(keywords, 'one', '%${search}%') IS NOT NULL`),
+        Sequelize.literal(`JSON_SEARCH(keywords, 'one', ${sequelize.escape(`%${search}%`)}) IS NOT NULL`),
         // Search in related Brand name (category is already filtered)
-        Sequelize.literal(`EXISTS (SELECT 1 FROM brands WHERE brands.id = Product.brandId AND brands.name LIKE '%${search}%')`)
+        // (column is brand_id in the DB; "Product.brandId" made every search fail with "Unknown column")
+        Sequelize.literal(`EXISTS (SELECT 1 FROM brands WHERE brands.id = \`Product\`.\`brand_id\` AND brands.name LIKE ${sequelize.escape(`%${search}%`)})`)
       ];
 
       // Add mapped keywords to search if any
@@ -910,7 +948,7 @@ export const createProduct = async (req, res) => {
     const parsedPrice = parseFloat(price);
     const parsedDiscountPrice = discountPrice ? parseFloat(discountPrice) : null;
     const parsedTax = tax ? parseFloat(tax) : 0;
-    const parsedRating = rating ? parseFloat(rating) : 0;
+    const parsedRating = 0; // LOG-024: a new product has no reviews; the rating is computed from reviews, never taken from the client
 
     if (isNaN(parsedPrice) || parsedPrice < 0) {
       await transaction.rollback();
@@ -927,6 +965,21 @@ export const createProduct = async (req, res) => {
         message: 'Discount price must be a valid positive number'
       });
     }
+
+    // LOG-024: the discount price cannot be above the price (that gave a negative discount percentage)
+    const pricingCheck = checkPricing(parsedPrice, parsedDiscountPrice);
+    if (!pricingCheck.ok) {
+      await transaction.rollback();
+      return res.status(400).json({ success: false, message: pricingCheck.message });
+    }
+
+    // LOG-024: per-colour stock must be a whole number >= 0
+    const stockCheck = normalizeStockMap(parsedStock);
+    if (!stockCheck.ok) {
+      await transaction.rollback();
+      return res.status(400).json({ success: false, message: stockCheck.message });
+    }
+    parsedStock = stockCheck.stock;
 
     // Parse attributes and keywords
     let parsedAttributes = {};
@@ -994,6 +1047,7 @@ export const createProduct = async (req, res) => {
     }, { transaction });
 
     await transaction.commit();
+    invalidateProductCaches(); // PERF-002
 
     console.log('Product created successfully:', {
       id: product.id,
@@ -1052,6 +1106,7 @@ export const createProduct = async (req, res) => {
  */
 export const updateProduct = async (req, res) => {
   const transaction = await sequelize.transaction();
+  const newUploadIds = []; // FILE-002: files stored by this request (removed again if the update does not commit)
 
   try {
     const product = await Product.findByPk(req.params.id, { transaction });
@@ -1081,12 +1136,17 @@ export const updateProduct = async (req, res) => {
     //   });
     // }
 
+    // FILE-002: image set before this update (taken now, later code may change the loaded row)
+    const oldImageIds = collectProductImageIds(product);
+
     const updateData = { ...req.body };
 
     // CRITICAL FIX: Remove sellerId from update data - product seller shouldn't change
     // The frontend is sending sellerId: "1" which causes foreign key constraint error
     delete updateData.sellerId;
     delete updateData.seller_id;
+    // LOG-024: computed / internal fields can never be set from the request (rating and totalReviews come from the reviews)
+    PRODUCT_READONLY_FIELDS.forEach((field) => { delete updateData[field]; });
 
     // Support updating model via modelId (legacy) or direct modelCode/modelName
     if (updateData.modelId) {
@@ -1114,60 +1174,19 @@ export const updateProduct = async (req, res) => {
           message: 'Invalid colorsAndImages JSON format'
         });
       }
-    }
 
-    // Handle uploaded files for colorsAndImages
-    if (req.uploadedFiles && req.uploadedFiles.length > 0) {
-      let finalColorsAndImages = updateData.colorsAndImages || product.colorsAndImages || {};
-
-      if (req.body.fileColorMapping) {
-        // Map files to specific colors
-        let fileColorMapping;
-        try {
-          fileColorMapping = typeof req.body.fileColorMapping === 'string'
-            ? JSON.parse(req.body.fileColorMapping)
-            : req.body.fileColorMapping;
-        } catch (error) {
-          await transaction.rollback();
-          return res.status(400).json({
-            success: false,
-            message: 'Invalid fileColorMapping JSON format'
-          });
-        }
-
-        Object.entries(fileColorMapping).forEach(([colorName, fileIndices]) => {
-          if (!finalColorsAndImages[colorName]) {
-            finalColorsAndImages[colorName] = [];
-          }
-
-          fileIndices.forEach((fileIndex, imgIndex) => {
-            if (req.uploadedFiles[fileIndex]) {
-              finalColorsAndImages[colorName].push({
-                url: req.uploadedFiles[fileIndex].url,
-                publicId: req.uploadedFiles[fileIndex].publicId,
-                type: imgIndex === 0 ? 'main' : 'gallery',
-                alt: req.uploadedFiles[fileIndex].originalName || `${colorName} image ${imgIndex + 1}`
-              });
+      // SEC-007: never trust a client-sent publicId (it is used later to delete files).
+      // Re-derive it on the server from the image URL; anything outside uploads/ gets no publicId.
+      if (updateData.colorsAndImages && typeof updateData.colorsAndImages === 'object') {
+        for (const images of Object.values(updateData.colorsAndImages)) {
+          if (!Array.isArray(images)) continue;
+          for (const img of images) {
+            if (img && typeof img === 'object') {
+              img.publicId = toUploadPublicId(img.url);
             }
-          });
-        });
-      } else if (req.body.colorName) {
-        // Add all files to specified color
-        const colorName = req.body.colorName;
-        if (!finalColorsAndImages[colorName]) {
-          finalColorsAndImages[colorName] = [];
+          }
         }
-        req.uploadedFiles.forEach((file, index) => {
-          finalColorsAndImages[colorName].push({
-            url: file.url,
-            publicId: file.publicId,
-            type: index === 0 ? 'main' : 'gallery',
-            alt: file.originalName || `${colorName} image ${index + 1}`
-          });
-        });
       }
-
-      updateData.colorsAndImages = finalColorsAndImages;
     }
 
     // Handle stock update (should match colors)
@@ -1178,6 +1197,15 @@ export const updateProduct = async (req, res) => {
           : updateData.stock;
       } catch (error) {
         // If not JSON, keep as is
+      }
+      // LOG-024: per-colour stock must be a whole number >= 0
+      if (updateData.stock && typeof updateData.stock === 'object') {
+        const stockCheck = normalizeStockMap(updateData.stock);
+        if (!stockCheck.ok) {
+          await transaction.rollback();
+          return res.status(400).json({ success: false, message: stockCheck.message });
+        }
+        updateData.stock = stockCheck.stock;
       }
     }
 
@@ -1216,6 +1244,13 @@ export const updateProduct = async (req, res) => {
       (updateData.discountPrice && updateData.discountPrice !== '' ? parseFloat(updateData.discountPrice) : null) : 
       (product.discountPrice ? parseFloat(product.discountPrice) : null);
       
+    // LOG-024: same price rules as create (the combination of the new and the stored values is checked)
+    const pricingCheck = checkPricing(newPrice, newDiscountPrice);
+    if (!pricingCheck.ok) {
+      await transaction.rollback();
+      return res.status(400).json({ success: false, message: pricingCheck.message });
+    }
+
     if (newDiscountPrice && newPrice && newDiscountPrice > 0) {
       const discount = ((newPrice - newDiscountPrice) / newPrice) * 100;
       updateData.discountPercentage = parseFloat(discount.toFixed(2));
@@ -1223,10 +1258,90 @@ export const updateProduct = async (req, res) => {
       updateData.discountPercentage = null;
     }
 
+    // Handle uploaded files for colorsAndImages (FILE-002: after every other validation, so a rejected request stores nothing)
+    if (req.uploadedFiles && req.uploadedFiles.length > 0) {
+      let fileColorMapping = null;
+      let mappingError = null;
+
+      if (req.body.fileColorMapping) {
+        try {
+          fileColorMapping = typeof req.body.fileColorMapping === 'string'
+            ? JSON.parse(req.body.fileColorMapping)
+            : req.body.fileColorMapping;
+        } catch (error) {
+          mappingError = 'Invalid fileColorMapping JSON format';
+        }
+        if (!mappingError && (!fileColorMapping || typeof fileColorMapping !== 'object' ||
+            !Object.values(fileColorMapping).every(Array.isArray))) {
+          mappingError = 'fileColorMapping must map each color to an array of file indices';
+        }
+      } else if (!req.body.colorName) {
+        // Previously such files were stored on disk and silently never referenced
+        mappingError = 'Uploaded images need fileColorMapping or colorName so they can be attached to a color';
+      }
+
+      if (mappingError) {
+        await transaction.rollback();
+        await removeUploadedFiles(req.uploadedFiles);
+        return res.status(400).json({ success: false, message: mappingError });
+      }
+
+      // Same optimisation as on create (resize + webp)
+      await optimizeUploadedImages(req.uploadedFiles);
+      req.uploadedFiles.forEach((f) => newUploadIds.push(f.publicId));
+
+      let finalColorsAndImages = updateData.colorsAndImages ||
+        JSON.parse(JSON.stringify(parseJsonField(product.colorsAndImages) || {}));
+
+      if (fileColorMapping) {
+        // Map files to specific colors
+        Object.entries(fileColorMapping).forEach(([colorName, fileIndices]) => {
+          if (!finalColorsAndImages[colorName]) {
+            finalColorsAndImages[colorName] = [];
+          }
+
+          fileIndices.forEach((fileIndex, imgIndex) => {
+            if (req.uploadedFiles[fileIndex]) {
+              finalColorsAndImages[colorName].push({
+                url: req.uploadedFiles[fileIndex].url,
+                publicId: req.uploadedFiles[fileIndex].publicId,
+                type: imgIndex === 0 ? 'main' : 'gallery',
+                alt: req.uploadedFiles[fileIndex].originalName || `${colorName} image ${imgIndex + 1}`
+              });
+            }
+          });
+        });
+      } else {
+        // Add all files to specified color
+        const colorName = req.body.colorName;
+        if (!finalColorsAndImages[colorName]) {
+          finalColorsAndImages[colorName] = [];
+        }
+        req.uploadedFiles.forEach((file, index) => {
+          finalColorsAndImages[colorName].push({
+            url: file.url,
+            publicId: file.publicId,
+            type: index === 0 ? 'main' : 'gallery',
+            alt: file.originalName || `${colorName} image ${index + 1}`
+          });
+        });
+      }
+
+      updateData.colorsAndImages = finalColorsAndImages;
+    }
+
     // Update product WITHOUT sellerId
     await product.update(updateData, { transaction });
 
     await transaction.commit();
+    invalidateProductCaches(); // PERF-002
+
+    // FILE-002: files of images that were removed or replaced are deleted only now that the update is committed
+    if (updateData.colorsAndImages !== undefined) {
+      const keptIds = new Set(collectProductImageIds({ colorsAndImages: updateData.colorsAndImages }));
+      const removedIds = oldImageIds.filter((id) => !keptIds.has(id));
+      if (removedIds.length > 0) await cleanupImageFiles(removedIds, product.id);
+    }
 
     const updatedProduct = await Product.findByPk(req.params.id, {
       include: [
@@ -1249,7 +1364,9 @@ export const updateProduct = async (req, res) => {
       data: updatedProduct
     });
   } catch (error) {
-    await transaction.rollback();
+    const committed = transaction.finished === 'commit';
+    if (!transaction.finished) await transaction.rollback();
+    if (!committed) await removeUploadedFiles(newUploadIds.map((publicId) => ({ publicId })));
     console.error('Update product error:', error);
 
     if (error.name === 'SequelizeUniqueConstraintError') {
@@ -1268,11 +1385,104 @@ export const updateProduct = async (req, res) => {
 };
 
 /**
+ * FILE-001: upload paths (relative to uploads/) of every image a product references.
+ */
+const parseJsonField = (v) => {
+  for (let i = 0; i < 3 && typeof v === 'string'; i++) {
+    try { v = JSON.parse(v); } catch { return null; }
+  }
+  return v && typeof v === 'object' ? v : null;
+};
+
+const collectProductImageIds = (product) => {
+  const ids = new Set();
+  const colors = parseJsonField(product.colorsAndImages);
+  for (const images of Object.values(colors || {})) {
+    if (!Array.isArray(images)) continue;
+    for (const img of images) {
+      const id = img && (img.publicId || img.url) ? toUploadPublicId(img.publicId || img.url) : null;
+      if (id) ids.add(id);
+    }
+  }
+  return [...ids];
+};
+
+/** Image ids still used by any product other than excludeProductId (a file shared with another product must stay). */
+const getReferencedImageIds = async (excludeProductId) => {
+  const others = await Product.findAll({
+    attributes: ['id', 'colorsAndImages'],
+    where: { id: { [Sequelize.Op.ne]: excludeProductId } }
+  });
+  const used = new Set();
+  for (const p of others) collectProductImageIds(p).forEach((id) => used.add(id));
+  return used;
+};
+
+/**
+ * Of the candidate image ids, the ones that can safely be deleted: not used by another product and not
+ * referenced by any order (order items keep an image URL snapshot for order history).
+ */
+const getUnusedImageIds = async (candidateIds, excludeProductId) => {
+  if (!candidateIds.length) return [];
+  const used = await getReferencedImageIds(excludeProductId);
+  const unused = [];
+  for (const id of candidateIds) {
+    if (used.has(id)) continue;
+    const inOrders = await Order.count({
+      where: Sequelize.where(Sequelize.cast(Sequelize.col('order_items'), 'CHAR'), { [Sequelize.Op.like]: `%${path.posix.basename(id)}%` })
+    });
+    if (inOrders === 0) unused.push(id);
+  }
+  return unused;
+};
+
+/** Best-effort removal of image files after a committed change (never throws). */
+const cleanupImageFiles = async (candidateIds, excludeProductId) => {
+  try {
+    const removable = await getUnusedImageIds(candidateIds, excludeProductId);
+    if (removable.length > 0) await deleteImages(removable);
+  } catch (fileError) {
+    console.error('Image files could not be cleaned up:', fileError.message);
+  }
+};
+
+/** Delete files that were just uploaded for a request that is not going to use them (never throws). */
+const removeUploadedFiles = async (files = []) => {
+  try {
+    const ids = files.map((f) => f && f.publicId).filter(Boolean);
+    if (ids.length > 0) await deleteImages(ids);
+  } catch (fileError) {
+    console.error('Uploaded files could not be removed:', fileError.message);
+  }
+};
+
+/** Same webp optimisation as createProduct: resize, convert, drop the temp file. Mutates file.url / file.publicId. */
+const optimizeUploadedImages = async (files) => {
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const tempPath = path.join(__dirname, '..', file.url);
+    const filename = `prod-${Date.now()}-${i}-${crypto.randomBytes(3).toString('hex')}.webp`;
+    const finalPath = path.join(__dirname, '..', 'uploads', filename);
+    try {
+      await processProductImage(tempPath, finalPath);
+      deleteFile(tempPath);
+      file.url = `/uploads/${filename}`;
+      file.publicId = filename;
+    } catch (procErr) {
+      console.error(`Failed to process image ${file.url}:`, procErr.message);
+      // keep the original upload if it cannot be optimised
+    }
+  }
+};
+
+/**
  * @desc    Delete product
  * @route   DELETE /api/products/:id
  * @access  Private (Admin/Seller)
  */
 export const deleteProduct = async (req, res) => {
+  // SEC-017: a permanent delete (?hardDelete=true) is admin-only; subadmins can deactivate
+  if (req.query.hardDelete === 'true' && !adminOnlyAction(req, res, 'Permanently deleting a product')) return;
   const transaction = await sequelize.transaction();
 
   try {
@@ -1296,41 +1506,31 @@ export const deleteProduct = async (req, res) => {
       });
     }
 
-    // Delete images from Cloudinary
-    if (product.colorsAndImages && typeof product.colorsAndImages === 'object') {
-      const publicIds = [];
+    const hardDelete = req.query.hardDelete === 'true';
 
-      Object.values(product.colorsAndImages).forEach(images => {
-        if (Array.isArray(images)) {
-          images.forEach(img => {
-            if (img.publicId) {
-              publicIds.push(img.publicId);
-            }
-          });
-        }
-      });
+    // FILE-001: image files are only removed for a hard delete, and only after the delete is committed
+    // (a deactivated product keeps its images so it can be re-activated; a failed delete loses nothing).
+    const productId = product.id;
+    const imageIds = hardDelete ? collectProductImageIds(product) : [];
 
-      if (publicIds.length > 0) {
-        console.log('Deleting images from Cloudinary:', publicIds);
-        await deleteImages(publicIds);
-      }
-    }
-
-    // Soft delete or hard delete
-    if (req.query.hardDelete === 'true') {
+    if (hardDelete) {
       await product.destroy({ transaction });
     } else {
       await product.update({ isActive: false }, { transaction });
     }
 
     await transaction.commit();
+    invalidateProductCaches(); // PERF-002
+
+    // Best effort: a storage problem must not turn an already committed delete into an error
+    if (imageIds.length > 0) await cleanupImageFiles(imageIds, productId);
 
     res.status(200).json({
       success: true,
-      message: `Product ${req.query.hardDelete === 'true' ? 'deleted' : 'deactivated'} successfully`
+      message: `Product ${hardDelete ? 'deleted' : 'deactivated'} successfully`
     });
   } catch (error) {
-    await transaction.rollback();
+    if (!transaction.finished) await transaction.rollback();
     console.error('Delete product error:', error);
     res.status(500).json({
       success: false,
@@ -1388,7 +1588,7 @@ export const getFeaturedProducts = async (req, res) => {
  */
 export const getBestSellers = async (req, res) => {
   try {
-    const { limit = 20 } = req.query;
+    const { limit } = getPagination(req.query, { defaultLimit: 20 }); // PERF-001: capped page size
 
     const products = await Product.findAll({
       where: {
@@ -1432,7 +1632,7 @@ export const getBestSellers = async (req, res) => {
  */
 export const getDealOfTheDay = async (req, res) => {
   try {
-    const { limit = 20 } = req.query;
+    const { limit } = getPagination(req.query, { defaultLimit: 20 }); // PERF-001: capped page size
 
     const products = await Product.findAll({
       where: {
@@ -1476,7 +1676,7 @@ export const getDealOfTheDay = async (req, res) => {
  */
 export const getNewArrivals = async (req, res) => {
   try {
-    const { limit = 20 } = req.query;
+    const { limit } = getPagination(req.query, { defaultLimit: 20 }); // PERF-001: capped page size
 
     const products = await Product.findAll({
       where: {
@@ -1581,8 +1781,8 @@ export const updateProductStock = async (req, res) => {
       });
     }
 
-    // Check ownership (admin or seller)
-    if (req.user.role !== 'admin' && product.sellerId !== req.user.id) {
+    // LOG-024: same rule as updateProduct - admins and subadmins may change stock, other users only their own products
+    if (req.user.role !== 'admin' && req.user.role !== 'subadmin' && product.sellerId !== req.user.id) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to update this product'
@@ -1590,6 +1790,9 @@ export const updateProductStock = async (req, res) => {
     }
 
     const { stock, colorName, operation = 'set' } = req.body;
+    if (!['set', 'increment', 'decrement'].includes(operation)) {
+      return res.status(400).json({ success: false, message: 'operation must be set, increment or decrement' });
+    }
 
     // Handle JSON stock structure (per color)
     if (stock !== undefined) {
@@ -1649,20 +1852,32 @@ export const updateProductStock = async (req, res) => {
         }
       }
 
+      // LOG-024: no negative quantities - neither as a new value (set) nor as a change amount (increment / decrement)
+      const stockCheck = normalizeStockMap(parsedStock);
+      if (!stockCheck.ok) {
+        return res.status(400).json({ success: false, message: stockCheck.message });
+      }
+      parsedStock = stockCheck.stock;
+      if (operation !== 'set' && !colorName) {
+        return res.status(400).json({ success: false, message: 'colorName is required for increment / decrement' });
+      }
+
       // Apply operation if specified
       if (operation !== 'set' && colorName) {
-        const currentStock = (product.stock && product.stock[colorName]) || 0;
-        switch (operation) {
-          case 'increment':
-            parsedStock[colorName] = currentStock + parseInt(parsedStock[colorName] || 0);
-            break;
-          case 'decrement':
-            parsedStock[colorName] = Math.max(0, currentStock - parseInt(parsedStock[colorName] || 0));
-            break;
+        // LOG-024: the change is applied to the stored stock of that colour and the other colours are kept
+        // (before, the saved stock became a map with only this colour in it)
+        const storedStock = parseStock(product.stock);
+        const currentStock = Number(storedStock[colorName]) || 0;
+        const delta = Number(parsedStock[colorName]) || 0;
+        const newValue = operation === 'increment' ? currentStock + delta : Math.max(0, currentStock - delta);
+        if (newValue > 1_000_000) {
+          return res.status(400).json({ success: false, message: `Stock for "${colorName}" is too large` });
         }
+        parsedStock = { ...storedStock, [colorName]: newValue };
       }
 
       await product.update({ stock: parsedStock });
+      invalidateProductCaches(); // PERF-002
 
       res.status(200).json({
         success: true,

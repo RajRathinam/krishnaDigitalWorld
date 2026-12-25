@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import Skeleton from './Skeleton';
 import { Image } from 'expo-image';
-import { Video, ResizeMode } from 'expo-av';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { WebView } from 'react-native-webview';
 import { useQuery } from '@tanstack/react-query';
 import { advertisementApi, API_BASE_URL } from '@/services/api';
@@ -40,6 +40,33 @@ interface AdProps {
 const getVideoUrl = (url: string | undefined) => {
     if (!url) return '';
     return url.startsWith('http') ? url : `${API_BASE_URL}${url}`;
+};
+
+// expo-video player for one ad (replaces expo-av <Video>, removed in SDK 55+)
+const AdVideo = ({ uri, isMuted, shouldPlay }: { uri: string; isMuted: boolean; shouldPlay: boolean }) => {
+    const player = useVideoPlayer(uri, (p) => {
+        p.loop = true;
+        p.volume = 1.0;
+        p.muted = isMuted;
+    });
+
+    useEffect(() => {
+        player.muted = isMuted;
+    }, [player, isMuted]);
+
+    useEffect(() => {
+        if (shouldPlay) player.play();
+        else player.pause();
+    }, [player, shouldPlay]);
+
+    return (
+        <VideoView
+            player={player}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            nativeControls={false}
+        />
+    );
 };
 
 export const AdvertisementCarousel = ({ position = 'homepage_middle' }) => {
@@ -159,15 +186,10 @@ export const AdvertisementCarousel = ({ position = 'homepage_middle' }) => {
                     style={StyleSheet.absoluteFill}
                 >
                     {item.type === 'video' && item.videoUrl ? (
-                        <Video
-                            source={{ uri: getVideoUrl(item.videoUrl) }}
-                            rate={1.0}
-                            volume={1.0}
+                        <AdVideo
+                            uri={getVideoUrl(item.videoUrl)}
                             isMuted={isMuted}
-                            resizeMode={ResizeMode.COVER}
                             shouldPlay={isActive && isPlaying}
-                            isLooping
-                            style={StyleSheet.absoluteFill}
                         />
                     ) : item.type === 'youtube' && item.externalVideoId ? (
                         <WebView

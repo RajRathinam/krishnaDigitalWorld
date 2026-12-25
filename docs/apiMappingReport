@@ -1,0 +1,56 @@
+# API Mapping Report - KrishnaDigitalWorld
+
+This report maps the data flow from the User Interface (Frontend/Admin) through the API layer to the backend controllers and database models.
+
+## 🛍️ Customer Frontend Mapping
+
+| UI Component | API Service Method | Backend Route | Controller Function | Database Model(s) |
+|--------------|--------------------|---------------|---------------------|-------------------|
+| `Index.jsx` | `getFeaturedProducts` | `GET /api/products/featured` | `getFeaturedProducts` | `Product`, `Category` |
+| `ProductListing.jsx` | `getProducts` | `GET /api/products` | `getProducts` | `Product`, `Category`, `Brand` |
+| `ProductDetail.jsx` | `getProduct` | `GET /api/products/:id` | `getProduct` | `Product`, `Review`, `User` |
+| `Cart.jsx` | `getCart` | `GET /api/cart` | `getCart` | `Cart`, `Product` |
+| `Checkout.jsx` | `createOrder` | `POST /api/orders` | `createOrder` | `Order`, `Product`, `Coupon`, `User` |
+| `Account.jsx` | `getMe` | `GET /api/auth/me` | `getMe` | `User` |
+| `Login.jsx` | `login` | `POST /api/auth/login` | `login` | `User`, `OTP` |
+
+## 🛠️ Admin Panel Mapping
+
+| UI Component | API Service Method | Backend Route | Controller Function | Database Model(s) |
+|--------------|--------------------|---------------|---------------------|-------------------|
+| `AdminOverview.jsx` | `getDashboardStats` | `GET /api/admin/stats` | `getDashboardStats` | `Order`, `Product`, `User` |
+| `ProductManagement.jsx` | `getAllProducts` | `GET /api/products` | `getProducts` | `Product`, `Category`, `Brand` |
+| `AddCategory.jsx` | `createCategory` | `POST /api/categories` | `createCategory` | `Category` |
+| `OrderManagement.jsx` | `getAllOrders` | `GET /api/orders` | `getOrders` | `Order`, `User` |
+| `CustomerAnalytics.jsx` | `getCustomerAnalytics`| `GET /api/admin/users/analytics/customers`| `getCustomerAnalytics`| `User`, `Order` |
+| `AdminSettings.jsx` | `updateShopInfo` | `PUT /api/admin/settings/shop-info`| `updateShopInfo` | `Settings` |
+
+## 🔄 Common Data Flows
+
+### 🛒 Checkout to Order Flow
+1. **Frontend**: `Checkout.jsx` sends validated order data via `orderApi.createOrder`.
+2. **Backend**: `orderController.createOrder` starts a SQL Transaction.
+3. **Logic**:
+   - Validates stock in `Product` model.
+   - Calculates `Coupon` discount if applicable.
+   - Creates `Order` entry.
+   - Updates `Product` stock (decrements).
+   - Clears `Cart` items.
+4. **Outcome**: Returns `Order` object to frontend for confirmation.
+
+### 🔐 Auth & Session Flow
+1. **Frontend**: `AuthContext.jsx` manages the JWT token.
+2. **Backend**: `authenticate` middleware intercepts every protected request.
+3. **Logic**:
+   - Verifies JWT using `jwt.verify()`.
+   - Checks `User` model to ensure account is active.
+   - Attaches `user` object to the request.
+4. **Outcome**: Determines access to `/api/orders`, `/api/cart`, and `/api/admin/*`.
+
+### 🖼️ Image Upload Flow
+1. **Panel**: `ProductManagement.jsx` sends `FormData` with files.
+2. **Backend**: `upload.js` (Multer) saves temporary files.
+3. **Logic**:
+   - `imageProcessor.js` (Sharp) resizes and converts to `.webp`.
+   - `productController.createProduct` updates `colorsAndImages` JSON field.
+4. **Outcome**: Product is saved with relative paths to `/uploads/`.

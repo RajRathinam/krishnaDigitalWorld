@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { toast } from "@/hooks/use-toast";
 import api from "@/lib/api";
 
@@ -687,6 +688,11 @@ export function SignupDialog({ open, onOpenChange }) {
         onPointerDownOutside={(e) => { e.preventDefault(); handleTryToClose(); }}
         onEscapeKeyDown={(e) => { e.preventDefault(); handleTryToClose(); }}
       >
+        <VisuallyHidden>
+          <DialogTitle>{authMode === "login" ? "Sign in" : "Sign up"}</DialogTitle>
+          <DialogDescription>Sign in or create an account with your phone number and a one-time password.</DialogDescription>
+        </VisuallyHidden>
+
         {/* Yellow top accent bar */}
         <div style={{ height: 5, background: `linear-gradient(90deg, ${Y}, ${YD})`, borderRadius: "20px 20px 0 0" }} />
 

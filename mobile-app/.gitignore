@@ -30,7 +30,8 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# local env files (SEC-021: .env is local-only; EAS builds get EXPO_PUBLIC_API_URL from eas.json)
+.env
 .env*.local
 
 # typescript

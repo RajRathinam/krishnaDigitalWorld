@@ -13,7 +13,7 @@ const sequelize = new Sequelize(
     dialect: 'mysql',
     logging: process.env.NODE_ENV === 'development' ? console.log : false,
     pool: {
-      max: 5,
+      max: Math.max(1, parseInt(process.env.DB_POOL_MAX, 10) || 10), // PERF-011: size to load (connections per process)
       min: 0,
       acquire: 30000,
       idle: 10000

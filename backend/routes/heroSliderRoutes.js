@@ -1,3 +1,4 @@
+import { auditAction } from '../utils/audit.js'; // TECH-005
 // routes/heroSliderRoutes.js
 import express from 'express';
 import multer from 'multer';
@@ -8,15 +9,18 @@ import {
     updateHeroSlider,
     deleteHeroSlider
 } from '../controllers/heroSliderController.js';
-import { authenticate, requireAdminOrSubadmin } from '../middleware/auth.js';
+import { authenticate } from '../middleware/auth.js';
+import { requirePermission } from '../middleware/permissions.js'; // SEC-017
+import { guardUploads } from '../utils/imageGuard.js'; // SEC-016
+import { IMAGE_MAX_BYTES } from '../config/uploadLimits.js'; // FILE-008
+import { uploadsSubdir } from '../config/uploadPaths.js'; // FILE-007
 
 const router = express.Router();
 
 // Configure Multer for Hero Slider images
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        const dir = 'uploads/hero';
-        cb(null, dir);
+        cb(null, uploadsSubdir('hero')); // FILE-007: absolute, not relative to the start directory
     },
     filename: (req, file, cb) => {
         cb(null, `hero-${Date.now()}${path.extname(file.originalname)}`);
@@ -25,7 +29,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
     storage,
-    limits: { fileSize: 100 * 1024 * 1024 }, // 10MB limit
+    limits: { fileSize: IMAGE_MAX_BYTES }, // FILE-008: was 100MB with a "10MB" comment
     fileFilter: (req, file, cb) => {
         const filetypes = /jpeg|jpg|png|webp/;
         const mimetype = filetypes.test(file.mimetype);
@@ -37,19 +41,14 @@ const upload = multer({
     }
 });
 
-// Create folder if not exists
-import fs from 'fs';
-const dir = './uploads/hero';
-if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-}
+uploadsSubdir('hero'); // FILE-007: creates uploads/hero when missing
 
 // Public route to get all slides
 router.get('/', getAllHeroSliders);
 
 // Admin routes
-router.post('/', authenticate, requireAdminOrSubadmin, upload.single('image'), createHeroSlider);
-router.put('/:id', authenticate, requireAdminOrSubadmin, upload.single('image'), updateHeroSlider);
-router.delete('/:id', authenticate, requireAdminOrSubadmin, deleteHeroSlider);
+router.post('/', authenticate, requirePermission('catalog.manage'), upload.single('image'), guardUploads(), auditAction('hero.create', { entity: 'HeroSlider', idParam: 'id' }), createHeroSlider);
+router.put('/:id', authenticate, requirePermission('catalog.manage'), upload.single('image'), guardUploads(), auditAction('hero.update', { entity: 'HeroSlider', idParam: 'id' }), updateHeroSlider);
+router.delete('/:id', authenticate, requirePermission('catalog.manage'), auditAction('hero.delete', { entity: 'HeroSlider', idParam: 'id' }), deleteHeroSlider);
 
 export default router;

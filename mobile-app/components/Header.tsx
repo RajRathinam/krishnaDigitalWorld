@@ -107,7 +107,7 @@ const Header = () => {
 
     const categories = categoriesResponse?.data || categoriesResponse || [];
 
-    const { user, logout: authLogout } = useAuth();
+    const { user, logout: authLogout, openAuthModal } = useAuth();
 
     const toggleSidebar = () => {
         if (isSidebarOpen) {
@@ -316,7 +316,11 @@ const Header = () => {
                                     </TouchableOpacity>
                                 ) : (
                                     <TouchableOpacity
-                                        onPress={() => navigateTo('/login')}
+                                        onPress={() => {
+                                            // Sign-in is the AuthModal, not a route (there is no /login screen)
+                                            toggleSidebar();
+                                            openAuthModal();
+                                        }}
                                         className="flex-row items-center py-3 px-2 rounded-xl active:bg-blue-50"
                                     >
                                         <View className="w-8 h-8 rounded-lg items-center justify-center bg-blue-50 mr-3">

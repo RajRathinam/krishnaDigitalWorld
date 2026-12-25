@@ -82,14 +82,12 @@ export const calculateAge = (dateOfBirth) => {
 export const sanitizeUserForPublic = (user) => {
   if (!user) return null;
   
-  const { id, slug, name, role, isVerified, createdAt, updatedAt } = user;
+  // SEC-018: no id, role or verification flag in anything that may be shown publicly
+  const { slug, name, createdAt } = user;
   
   return {
-    id,
     slug,
     name,
-    role,
-    isVerified,
     memberSince: createdAt
   };
 };

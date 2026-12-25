@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, ActivityIndicator, TouchableOpacity, Clipboard, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ticket, Calendar, Copy, Check, ChevronLeft, AlertCircle } from 'lucide-react-native';
@@ -125,7 +126,7 @@ export default function CouponsScreen() {
             >
                 <View className="p-4">
                     <View className="flex-row items-center mb-6">
-                        <TouchableOpacity onPress={() => router.back()} className="mr-4 p-2 bg-white rounded-full shadow-sm">
+                        <TouchableOpacity onPress={() => goBack('/(tabs)/account')} className="mr-4 p-2 bg-white rounded-full shadow-sm">
                             <ChevronLeft size={20} color="#111827" />
                         </TouchableOpacity>
                         <Text className="text-xl font-bold text-gray-900">Coupons & Offers</Text>

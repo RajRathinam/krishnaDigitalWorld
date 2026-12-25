@@ -19,9 +19,11 @@ import AuthModal from '@/components/AuthModal';
 import ForceUpdateModal from '@/components/ForceUpdateModal';
 import CouponNotificationPopup from '@/components/coupon/CouponNotificationPopup';
 import { NetworkProvider, NetworkBanner } from '@/contexts/NetworkContext';
-import { registerForPushNotificationsAsync } from '@/services/notifications';
+import { FestivalThemeProvider } from '@/contexts/FestivalThemeContext';
+import FestivalIntroOverlay from '@/components/festival/FestivalIntroOverlay';
+import { registerForPushNotificationsAsync, onPushTokenChange, openNotificationTarget } from '@/services/notifications';
 import api from '@/services/api';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { tokenStorage } from '@/services/secureStorage';
 
 const queryClient = new QueryClient();
 
@@ -32,7 +34,7 @@ export {
 
 export const unstable_settings = {
   // Ensure that reloading on `/modal` keeps a back button present.
-  initialRouteName: '(tabs)',
+  anchor: '(tabs)', // `initialRouteName` is deprecated in expo-router 58
 };
 
 export default function RootLayout() {
@@ -66,6 +68,7 @@ export default function RootLayout() {
       <NetworkProvider>
         <AuthProvider>
           <ShopInfoProvider>
+          <FestivalThemeProvider appReady={isSplashFinished}>
             <CartProvider>
               <WishlistProvider>
                 <View style={{ flex: 1 }}>
@@ -73,6 +76,7 @@ export default function RootLayout() {
                   <RootLayoutNav />
                   <AuthWrapper isSplashFinished={isSplashFinished} />
                   <CouponNotificationPopup />
+                  <FestivalIntroOverlay />
                   {isSplashFinished && <ForceUpdateModal />}
                   {!isSplashFinished && (
                     <AnimatedSplashScreen onFinish={() => setIsSplashFinished(true)} />
@@ -80,6 +84,7 @@ export default function RootLayout() {
                 </View>
               </WishlistProvider>
             </CartProvider>
+          </FestivalThemeProvider>
           </ShopInfoProvider>
         </AuthProvider>
       </NetworkProvider>
@@ -88,40 +93,46 @@ export default function RootLayout() {
 }
 
 function AuthWrapper({ isSplashFinished }: { isSplashFinished: boolean }) {
-  const { user, loading } = useAuth();
-  const [showModal, setShowModal] = useState(false);
+  const { user, loading, authModalVisible: showModal, openAuthModal, closeAuthModal } = useAuth();
 
   useEffect(() => {
     // If splash screen is done and we have no user, show the mandatory auth modal
     if (isSplashFinished && !loading && !user) {
-      setShowModal(true);
-    }
-
-    // Setup push notifications if we have a user
-    if (user && isSplashFinished) {
-      // Small delay to ensure AsyncStorage token is ready before the axios interceptor reads it
-      const savePushToken = async () => {
-        try {
-          const token = await registerForPushNotificationsAsync();
-          if (!token) return;
-          // Read auth token directly from storage to avoid race condition
-          const authToken = await AsyncStorage.getItem('authToken');
-          if (!authToken) return;
-          await api.post('/users/push-token', { pushToken: token }, {
-            headers: { Authorization: `Bearer ${authToken}` }
-          });
-          console.log('✅ Push token saved to backend successfully');
-        } catch (err) {
-          console.error('Failed to save push token to backend:', err);
-        }
-      };
-      savePushToken();
+      openAuthModal();
     }
   }, [isSplashFinished, loading, !!user]);
 
-  // Pass setShowModal(false) to onClose so the modal stays open through 
+  // Push notifications (Firebase Cloud Messaging): send this phone's FCM token to the backend, and again whenever it changes
+  useEffect(() => {
+    if (!user || !isSplashFinished) return undefined;
+    let cancelled = false;
+
+    const sendToken = async (fcmToken: string | null) => {
+      if (!fcmToken || cancelled) return;
+      try {
+        // Read auth token directly from storage to avoid race condition
+        const authToken = await tokenStorage.get(); // SEC-022: secure storage
+        if (!authToken) return;
+        await api.post('/users/push-token', { fcmToken }, {
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+        console.log('✅ Push token saved to backend successfully');
+      } catch (err) {
+        console.error('Failed to save push token to backend:', err);
+      }
+    };
+
+    registerForPushNotificationsAsync().then(sendToken).catch(() => {});
+    const unsubscribe = onPushTokenChange((token) => { sendToken(token); });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [isSplashFinished, !!user]);
+
+  // Pass closeAuthModal to onClose so the modal stays open through 
   // the celebration step until the user clicks "Start Shopping"
-  return <AuthModal visible={showModal} onClose={() => setShowModal(false)} />;
+  return <AuthModal visible={showModal} onClose={closeAuthModal} />;
 }
 
 function RootLayoutNav() {
@@ -149,11 +160,7 @@ function PushNotificationHandler() {
       lastNotificationResponse.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER
     ) {
       const data = lastNotificationResponse.notification.request.content.data;
-      if (data.orderId) {
-        router.push(`/account/orders/${data.orderId}`);
-      } else if (data.couponId) {
-        router.push('/account/coupons');
-      }
+      openNotificationTarget(router, data as Record<string, any>);
     }
   }, [lastNotificationResponse, router]);
 

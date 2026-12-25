@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { authApi } from "@/services/api";
+import { tokenStorage } from "@/services/secureStorage";
 
 interface User {
   id: string;
@@ -21,6 +22,10 @@ interface AuthContextType {
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   updateUser: (updatedUser: any) => Promise<void>;
+  /** The sign-in / register modal (rendered once in app/_layout.tsx): there is no /login screen */
+  authModalVisible: boolean;
+  openAuthModal: () => void;
+  closeAuthModal: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -28,11 +33,14 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authModalVisible, setAuthModalVisible] = useState(false);
+  const openAuthModal = () => setAuthModalVisible(true);
+  const closeAuthModal = () => setAuthModalVisible(false);
 
   const loadUser = async () => {
     try {
       const storedUser = await AsyncStorage.getItem("user");
-      const token = await AsyncStorage.getItem("authToken");
+      const token = await tokenStorage.get(); // SEC-022: token lives in secure storage
       if (!storedUser || !token) {
         setLoading(false);
         return;
@@ -43,14 +51,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(res.data as User);
           await AsyncStorage.setItem("user", JSON.stringify(res.data));
         } else {
-          await AsyncStorage.removeItem("authToken");
+          await tokenStorage.remove();
           await AsyncStorage.removeItem("user");
           setUser(null);
         }
       } catch (e: any) {
         const status = e?.response?.status;
         if (status === 401 || status === 403) {
-          await AsyncStorage.removeItem("authToken");
+          await tokenStorage.remove();
           await AsyncStorage.removeItem("user");
           setUser(null);
         } else {
@@ -69,15 +77,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const refreshUser = async () => {
+    if (!(await tokenStorage.get())) return; // guest: nothing to refresh
     try {
       const res = await authApi.getMe();
       const userData = res.data || res;
       setUser(userData);
       await AsyncStorage.setItem("user", JSON.stringify(userData));
-    } catch (e) {
-      console.error("Failed to refresh user", e);
-      // If refresh fails, it might be due to an expired token
-      await logout();
+    } catch (e: any) {
+      const status = e?.response?.status;
+      if (status === 401 || status === 403) {
+        await logout(); // expired or revoked token
+      } else {
+        console.warn("Could not refresh user", e?.message); // offline / server problem: stay signed in
+      }
     }
   };
 
@@ -88,7 +100,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (phone: string) => {
     setUser(null);
-    await AsyncStorage.removeItem("authToken");
+    await tokenStorage.remove();
     await AsyncStorage.removeItem("user");
     return await authApi.login(phone);
   };
@@ -104,7 +116,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = async (name: string, phone: string) => {
     setUser(null);
-    await AsyncStorage.removeItem("authToken");
+    await tokenStorage.remove();
     await AsyncStorage.removeItem("user");
     return await authApi.register({ name, phone });
   };
@@ -140,6 +152,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout,
         refreshUser,
         updateUser,
+        authModalVisible,
+        openAuthModal,
+        closeAuthModal,
       }}
     >
       {children}

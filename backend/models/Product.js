@@ -209,14 +209,15 @@ isDealOfTheDay: {
       fields: ['code'],
       name: 'idx_code'
     },
-    {
-      unique: true,
-      fields: ['sku'],
-      name: 'idx_sku'
-    },
+    // DB-002: no explicit unique index on sku here - the column already has unique: true (a second index duplicated it)
     {
       fields: ['subcategory'],
       name: 'idx_subcategory'
+    },
+    // PERF-008: storefront listing (active products of a category, newest first)
+    {
+      fields: ['is_active', 'category_id', 'created_at'],
+      name: 'idx_products_active_cat_created'
     }
   ],
   hooks: {

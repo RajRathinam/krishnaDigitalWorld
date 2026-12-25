@@ -566,3 +566,8 @@
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--accent) / 0.5);
 }
+/* festival home banner: gentle float of the two side animations (only with motion-safe:) */
+@keyframes festivalFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}

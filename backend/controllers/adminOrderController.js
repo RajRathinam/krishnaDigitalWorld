@@ -1,19 +1,15 @@
 import { Order, User, Product, Coupon, Gift, sequelize } from '../models/index.js';
+import { GIFT_REVOKED } from '../utils/orderGift.js';
+import { setAuditDetails } from '../utils/audit.js'; // TECH-005
 import { Op, Sequelize } from 'sequelize'; // Add Sequelize import
+import { generateTrackingId } from '../utils/trackingId.js';
+import { ORDER_STATUS_FLOW, canTransitionOrderStatus } from '../utils/orderStatusFlow.js';
 // import { sendOrderConfirmationEmail, sendOrderConfirmationSMS } from '../services/emailService.js';
 import { sendOrderShippedSMS, sendOrderDeliveredSMS } from '../services/smsService.js';
 import { notifyUser } from '../services/notificationService.js';
-
-// Helper: always returns a plain JS object for stock, handles both string and object
-const safeParseStock = (raw) => {
-  if (!raw) return {};
-  if (typeof raw === 'string') {
-    try { const p = JSON.parse(raw); return (typeof p === 'object' && p !== null && !Array.isArray(p)) ? p : {}; } catch { return {}; }
-  }
-  if (typeof raw === 'number') return { _total: raw }; // wrap numeric in object for uniform handling
-  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
-  return {};
-};
+import { wasStockDeducted } from '../utils/orderStock.js';
+import { restoreStock } from '../utils/stockService.js';
+import { getAdminPagination } from '../utils/pagination.js';
 
 /**
  * @desc    Get all orders (Admin)
@@ -23,8 +19,6 @@ const safeParseStock = (raw) => {
 export const getAllOrders = async (req, res) => {
   try {
     const {
-      page = 1,
-      limit = 20,
       status,
       paymentMethod,
       search = '',
@@ -34,7 +28,7 @@ export const getAllOrders = async (req, res) => {
       sortOrder = 'desc'
     } = req.query;
 
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
 
     // Build where clause
     const where = {};
@@ -524,6 +518,8 @@ export const updateOrderStatus = async (req, res) => {
     }
 
     const oldStatus = order.orderStatus;
+    // LOG-001: evaluate before any update; unpaid online orders never deducted stock
+    const stockWasDeducted = wasStockDeducted(order);
 
     // Prevent invalid status transitions
     if (oldStatus === 'cancelled' && status !== 'cancelled') {
@@ -542,12 +538,49 @@ export const updateOrderStatus = async (req, res) => {
       });
     }
 
+    // LOG-007: online (non-COD) orders cannot be processed/shipped/delivered until the payment is confirmed.
+    // Only "pending" (no change) and "cancelled" are allowed while payment is pending/failed.
+    const FULFILMENT_STATUSES = ['processing', 'shipped', 'delivered'];
+    if (order.paymentMethod !== 'cod' && order.paymentStatus !== 'paid' && FULFILMENT_STATUSES.includes(status)) {
+      await transaction.rollback();
+      return res.status(400).json({
+        success: false,
+        code: 'PAYMENT_NOT_COMPLETED',
+        message: `Payment for this ${String(order.paymentMethod || 'online').toUpperCase()} order is "${order.paymentStatus}". ` +
+          'It can be processed only after the payment is confirmed. You can cancel it instead.'
+      });
+    }
+
+    // LOG-008: only forward transitions (pending > processing > shipped > delivered); cancel only before shipping
+    if (oldStatus === status && status !== 'shipped') {
+      // same status again: nothing to change, no notification, no stock movement
+      await transaction.rollback();
+      return res.status(200).json({
+        success: true,
+        message: `Order is already "${status}"`,
+        data: order
+      });
+    }
+
+    if (!canTransitionOrderStatus(oldStatus, status)) {
+      await transaction.rollback();
+      const next = ORDER_STATUS_FLOW[oldStatus] || [];
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_STATUS_TRANSITION',
+        message: `Cannot change an order from "${oldStatus}" to "${status}".` +
+            (next.length ? ` Allowed next status: ${next.filter((s) => s !== oldStatus).join(', ')}.` : '') +
+            (oldStatus === 'shipped' && status === 'cancelled' ? ' A shipped order cannot be cancelled here (it is in transit).' : '')
+      });
+    }
+
     // Update order
     const updateData = { orderStatus: status };
+    if (status === 'cancelled') Object.assign(updateData, GIFT_REVOKED); // LOG-021: a cancelled order keeps no gift
 
     // Generate tracking ID when shipping
     if (status === 'shipped' && !order.trackingId) {
-      updateData.trackingId = `TRK${Date.now()}${Math.floor(Math.random() * 10000)}`;
+      updateData.trackingId = generateTrackingId(); // SEC-013
     }
 
     if (status === 'shipped' && deliveryPersonPhone) {
@@ -561,46 +594,15 @@ export const updateOrderStatus = async (req, res) => {
 
     await order.update(updateData, { transaction });
 
-    // Restore product stock if order is being cancelled
-    if (status === 'cancelled' && oldStatus !== 'cancelled') {
-      let orderItems = order.orderItems;
-      if (typeof orderItems === 'string') {
-        try { orderItems = JSON.parse(orderItems); } catch(e) { orderItems = []; }
-      }
-      if (!Array.isArray(orderItems)) orderItems = [];
-
-      for (const item of orderItems) {
-        const product = await Product.findByPk(item.productId, { transaction });
-
-        if (product) {
-          const stockObj = safeParseStock(product.stock);
-          let restoredStock = { ...stockObj };
-          
-          if (item.colorName && restoredStock[item.colorName] !== undefined) {
-            restoredStock[item.colorName] = (Number(restoredStock[item.colorName]) || 0) + item.quantity;
-          } else if (item.colorName) {
-            const matchKey = Object.keys(restoredStock).find(k => k.toLowerCase() === item.colorName.toLowerCase());
-            if (matchKey) restoredStock[matchKey] = (Number(restoredStock[matchKey]) || 0) + item.quantity;
-            else restoredStock[item.colorName] = item.quantity; // add color key if missing
-          } else {
-            const firstKey = Object.keys(restoredStock)[0];
-            if (firstKey) restoredStock[firstKey] = (Number(restoredStock[firstKey]) || 0) + item.quantity;
-          }
-
-          const totalRestored = Object.values(restoredStock).reduce((s, v) => s + (Number(v) || 0), 0);
-
-          await sequelize.query(
-            'UPDATE products SET stock = ?, availability = ? WHERE id = ?',
-            {
-              replacements: [JSON.stringify(restoredStock), totalRestored > 0 ? 1 : 0, item.productId],
-              transaction
-            }
-          );
-        }
-      }
+    // Restore product stock if order is being cancelled (only if stock was actually deducted)
+    if (status === 'cancelled' && oldStatus !== 'cancelled' && stockWasDeducted) {
+      // LOG-002: shared, row-locked restore
+      await restoreStock(order.orderItems, transaction);
     }
 
     await transaction.commit();
+    setAuditDetails(res, { entityId: order.id, before: { orderStatus: oldStatus }, after: { orderStatus: status }, details: { orderNumber: order.orderNumber } }); // TECH-005
+    console.log(`[order-status] order=${order.id} ${oldStatus} -> ${status} by user=${req.user?.id} (${req.user?.role})`); // LOG-008: audit line
 
     // Send notifications based on status change
     const user = await User.findByPk(order.userId);
@@ -616,7 +618,7 @@ export const updateOrderStatus = async (req, res) => {
         title: 'Order Shipped! 🚚',
         body: `Your order #${order.orderNumber} has been shipped. Track it with ID: ${order.trackingId}.${deliveryContactLine}`,
         data: { orderId: order.id, deliveryPersonPhone: order.deliveryPersonPhone || null },
-        pushToken: user.expoPushToken
+        pushToken: user.fcmToken
       });
     } else if (status === 'delivered' && user) {
       await sendOrderDeliveredSMS(user.phone, order.orderNumber);
@@ -626,7 +628,7 @@ export const updateOrderStatus = async (req, res) => {
         title: 'Order Delivered! 🎉',
         body: `Your order #${order.orderNumber} has been delivered. Thank you for shopping with us!`,
         data: { orderId: order.id },
-        pushToken: user.expoPushToken
+        pushToken: user.fcmToken
       });
     } else if (user) {
        // Send general status update for other statuses (optional, but good for processing, etc)
@@ -637,7 +639,7 @@ export const updateOrderStatus = async (req, res) => {
           title: `Order ${statusFormatted}`,
           body: `The status of your order #${order.orderNumber} is now ${statusFormatted}.`,
           data: { orderId: order.id },
-          pushToken: user.expoPushToken
+          pushToken: user.fcmToken
        });
     }
 
@@ -806,12 +808,10 @@ export const searchOrders = async (req, res) => {
       status,
       paymentStatus,
       dateFrom,
-      dateTo,
-      page = 1,
-      limit = 20
+      dateTo
     } = req.query;
 
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
 
     // Build where clause
     const where = {};
@@ -839,7 +839,7 @@ export const searchOrders = async (req, res) => {
       where,
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['createdAt', 'DESC']],
+      order: [['created_at', 'DESC']],
       include: [
         {
           model: User,

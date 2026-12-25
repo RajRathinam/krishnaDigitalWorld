@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { goBack } from '@/services/navigation';
 import { View, Text, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Linking } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -172,7 +173,7 @@ export default function ProfileScreen() {
             }
 
             Alert.alert('Success', 'Profile updated successfully');
-            router.back();
+            goBack('/(tabs)/account');
         },
         onError: (error: any) => {
             const serverMessage = 
@@ -290,7 +291,7 @@ export default function ProfileScreen() {
                 >
                 <View className="p-4">
                     <View className="flex-row items-center mb-6">
-                        <TouchableOpacity onPress={() => router.back()} className="mr-4 p-2 bg-white rounded-full shadow-sm">
+                        <TouchableOpacity onPress={() => goBack('/(tabs)/account')} className="mr-4 p-2 bg-white rounded-full shadow-sm">
                             <ChevronLeft size={20} color="#111827" />
                         </TouchableOpacity>
                         <Text className="text-xl font-bold text-gray-900">Edit Profile</Text>

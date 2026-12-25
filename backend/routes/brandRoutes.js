@@ -1,3 +1,4 @@
+import { auditAction } from '../utils/audit.js'; // TECH-005
 import express from 'express';
 import {
   getBrands,
@@ -6,7 +7,8 @@ import {
   updateBrand,
   deleteBrand
 } from '../controllers/brandController.js';
-import { authenticate, requireAdminOrSubadmin } from '../middleware/auth.js';
+import { authenticate } from '../middleware/auth.js';
+import { requirePermission } from '../middleware/permissions.js'; // SEC-017
 import { uploadSingleImage, processUploadedFiles } from '../middleware/upload.js';
 
 const router = express.Router();
@@ -19,19 +21,19 @@ router.get('/:id', getBrand);
 router.post(
   '/',
   authenticate,
-  requireAdminOrSubadmin,
+  requirePermission('catalog.manage'),
   uploadSingleImage('logo', 'brands'),
   processUploadedFiles,
-  createBrand
+  auditAction('brand.create', { entity: 'Brand', idParam: 'id' }), createBrand
 );
 router.put(
   '/:id',
   authenticate,
-  requireAdminOrSubadmin,
+  requirePermission('catalog.manage'),
   uploadSingleImage('logo', 'brands'),
   processUploadedFiles,
-  updateBrand
+  auditAction('brand.update', { entity: 'Brand', idParam: 'id' }), updateBrand
 );
-router.delete('/:id', authenticate, requireAdminOrSubadmin, deleteBrand);
+router.delete('/:id', authenticate, requirePermission('catalog.manage'), auditAction('brand.delete', { entity: 'Brand', idParam: 'id' }), deleteBrand);
 
 export default router;

@@ -1,7 +1,10 @@
 import { Coupon, UserCoupon, Order, User } from '../models/index.js';
+import { validateCoupon as checkCouponRules, CouponError } from '../utils/couponService.js';
 import { validateCoupon } from '../utils/validators.js';
+import { generateCouponCode } from '../utils/secureRandom.js';
 import { Sequelize } from 'sequelize';
 import { notifyUser } from '../services/notificationService.js';
+import { getAdminPagination } from '../utils/pagination.js';
 
 /**
  * @desc    Get all coupons (admin)
@@ -11,15 +14,13 @@ import { notifyUser } from '../services/notificationService.js';
 export const getAllCoupons = async (req, res) => {
   try {
     const {
-      page = 1,
-      limit = 20,
       isActive,
       discountType,
       dateFrom,
       dateTo
     } = req.query;
     
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
     
     // Build where clause
     const where = {};
@@ -362,104 +363,12 @@ export const deleteCoupon = async (req, res) => {
  * @access  Private (Customer)
  */
 export const validateCouponForCart = async (req, res) => {
+  // SEC-008: same rules as order placement (shared couponService)
   try {
     const { couponCode, cartTotal } = req.body;
-    
-    if (!couponCode) {
-      return res.status(400).json({
-        success: false,
-        message: 'Coupon code is required'
-      });
-    }
-    
-    const coupon = await Coupon.findOne({
-      where: {
-        code: couponCode,
-        isActive: true,
-        validFrom: { [Sequelize.Op.lte]: new Date() },
-        validUntil: { [Sequelize.Op.gte]: new Date() }
-      }
-    });
-    
-    if (!coupon) {
-      return res.status(404).json({
-        success: false,
-        message: 'Invalid or expired coupon'
-      });
-    }
-    
-    // Check usage limit
-    if (coupon.usageLimit && coupon.usedCount >= coupon.usageLimit) {
-      return res.status(400).json({
-        success: false,
-        message: 'Coupon usage limit reached'
-      });
-    }
-    
-    // Check if user-specific coupon (userIds is now integer, not array)
-    if (coupon.userIds !== null && coupon.userIds !== undefined) {
-      // If it's an empty array or something like that, ignore it
-      if (Array.isArray(coupon.userIds) && coupon.userIds.length === 0) {
-        // Not a user-specific coupon (global)
-      } else {
-        // Convert both to integers for comparison
-        const allowedUserId = parseInt(coupon.userIds);
-        const currentUserId = parseInt(req.user.id);
-        
-        if (!isNaN(allowedUserId) && allowedUserId !== currentUserId) {
-          return res.status(403).json({
-            success: false,
-            message: 'This coupon is not available for your account'
-          });
-        }
-      }
-    }
-    
-    // Check if user has already used this coupon
-    if (coupon.isSingleUse) {
-      const userCoupon = await UserCoupon.findOne({
-        where: {
-          userId: req.user.id,
-          couponId: coupon.id,
-          isUsed: true
-        }
-      });
-      
-      if (userCoupon) {
-        return res.status(400).json({
-          success: false,
-          message: 'You have already used this coupon'
-        });
-      }
-    }
-    
-    // Check minimum order amount
-    if (coupon.minOrderAmount && cartTotal < coupon.minOrderAmount) {
-      return res.status(400).json({
-        success: false,
-        message: `Minimum order amount of ${coupon.minOrderAmount} required for this coupon`
-      });
-    }
-    
-    // Check for max discount cap
-    // Priority: UserCoupon.maxAmount > Coupon.maxDiscount
-    const userCouponRecord = await UserCoupon.findOne({
-      where: { userId: req.user.id, couponId: coupon.id }
-    });
-    const effectiveMaxDiscount = userCouponRecord?.maxAmount || coupon.maxDiscount;
+    const total = Number(cartTotal) || 0;
+    const { coupon, discount, maxDiscount, isCapped } = await checkCouponRules(req.user.id, couponCode, total);
 
-    // Calculate discount
-    let discount = 0;
-    if (coupon.discountType === 'percentage') {
-      discount = (cartTotal * coupon.discountValue) / 100;
-      
-      if (effectiveMaxDiscount && discount > effectiveMaxDiscount) {
-        discount = effectiveMaxDiscount;
-      }
-    } else {
-      discount = coupon.discountValue;
-    }
-    
     res.status(200).json({
       success: true,
       message: 'Coupon is valid',
@@ -471,14 +380,17 @@ export const validateCouponForCart = async (req, res) => {
           discountType: coupon.discountType,
           discountValue: coupon.discountValue,
           minOrderAmount: coupon.minOrderAmount,
-          maxDiscount: effectiveMaxDiscount
+          maxDiscount
         },
         discount,
-        isCapped: effectiveMaxDiscount && discount >= effectiveMaxDiscount,
-        finalAmount: cartTotal - discount
+        isCapped,
+        finalAmount: total - discount
       }
     });
   } catch (error) {
+    if (error instanceof CouponError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Validate coupon error:', error);
     res.status(500).json({
       success: false,
@@ -652,27 +564,7 @@ export const assignCouponToUser = async (req, res) => {
     }
 
     // Generate unique coupon code
-    const generateUniqueCouponCode = () => {
-      const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-      const lowercase = 'abcdefghijklmnopqrstuvwxyz';
-      const allChars = uppercase + lowercase;
-      
-      let code = '';
-      code += uppercase[Math.floor(Math.random() * uppercase.length)];
-      code += lowercase[Math.floor(Math.random() * lowercase.length)];
-      
-      for (let i = 0; i < 4; i++) {
-        code += allChars[Math.floor(Math.random() * allChars.length)];
-      }
-      
-      const codeArray = code.split('');
-      for (let i = codeArray.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [codeArray[i], codeArray[j]] = [codeArray[j], codeArray[i]];
-      }
-      
-      return codeArray.join('');
-    };
+    const generateUniqueCouponCode = () => generateCouponCode(); // SEC-023: crypto.randomInt based
 
     // Create coupon with userIds as integer (not array)
     const coupon = await Coupon.create({
@@ -715,7 +607,7 @@ export const assignCouponToUser = async (req, res) => {
         title: 'New Coupon Unlocked! 🎁',
         body: `You've received a ${discountText} off coupon! Code: ${coupon.code}`,
         data: { couponId: coupon.id },
-        pushToken: user.expoPushToken
+        pushToken: user.fcmToken
       });
     }
 
@@ -758,7 +650,7 @@ export const assignCouponToUser = async (req, res) => {
 export const getUserCoupons = async (req, res) => {
   try {
     const { userId } = req.params;
-    const { isUsed, page = 1, limit = 20 } = req.query;
+    const { isUsed } = req.query;
 
     // Check if user exists
     const user = await User.findByPk(userId);
@@ -769,7 +661,7 @@ export const getUserCoupons = async (req, res) => {
       });
     }
 
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
     const where = { userId };
     
     if (isUsed !== undefined) {
@@ -881,9 +773,9 @@ export const deleteUserCoupon = async (req, res) => {
  */
 export const getAllUserCoupons = async (req, res) => {
   try {
-    const { page = 1, limit = 20, isUsed, userId, couponCode } = req.query;
+    const { isUsed, userId, couponCode } = req.query;
     
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = getAdminPagination(req.query, 20); // PERF-001: capped page size
     const where = {};
     
     if (isUsed !== undefined) {

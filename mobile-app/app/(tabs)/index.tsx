@@ -17,6 +17,8 @@ import { useNetwork } from '@/contexts/NetworkContext';
 import { BrandShowcase } from '@/components/BrandShowcase';
 import { CategoryItemSkeleton, ProductCardSkeleton } from '@/components/SkeletonLoader';
 import { productApi, categoryApi, API_BASE_URL } from '@/services/api';
+import { BestSellersRail, ShopByBudget, CategoryRails, GiftScanBanner, StoreVisitCard } from '@/components/home/HomeSections';
+import FestivalHomeHero from '@/components/festival/FestivalHomeHero';
 
 const chunkArray = <T,>(arr: T[], size: number): T[][] => {
   const chunks: T[][] = [];
@@ -142,6 +144,13 @@ export default function HomeScreen() {
     router.push('/shop');
   };
 
+  // Category slugs carry a random suffix (home-appliances-sLmXXHG0eT), so the banner finds the category by name
+  const openHomeAppliances = () => {
+    const cat = categories.find((c: any) => /home\s*appliance/i.test(c?.name || ''));
+    if (cat?.slug) router.push({ pathname: '/category/products', params: { category: cat.slug, categoryName: cat.name } });
+    else router.push('/shop');
+  };
+
   return (
     <SafeAreaView className="flex-1 bg-white" edges={['left', 'right']}>
       <Header />
@@ -171,6 +180,9 @@ export default function HomeScreen() {
             }}
           />
         )}
+
+        {/* festival card: just above "Shop by Category" */}
+        <FestivalHomeHero />
 
         <View className="py-3 bg-white">
           <View className="px-5 mb-4">
@@ -225,7 +237,7 @@ export default function HomeScreen() {
                 <Text style={{ color: '#1a1a1a', fontSize: 15, fontWeight: '900', lineHeight: 19 }}>Home Appliances</Text>
                 <Text style={{ color: 'rgba(0,0,0,0.55)', fontSize: 10, marginTop: 3 }}>Best deals on top brands</Text>
                 <Pressable
-                  onPress={() => router.push({ pathname: '/shop', params: { category: 'home-appliances' } })}
+                  onPress={openHomeAppliances}
                   style={{ backgroundColor: '#1a1a1a', alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, marginTop: 8 }}
                 >
                   <Text style={{ color: '#FFC107', fontSize: 10, fontWeight: '800' }}>Shop Now →</Text>
@@ -283,9 +295,16 @@ export default function HomeScreen() {
           )}
         </View>
 
+        <BestSellersRail />
+
         <ProductShowcase />
 
+        <ShopByBudget />
+
         <AdvertisementCarousel position="homepage_middle" />
+
+        <CategoryRails categories={categories} />
+
         <BrandShowcase />
         <AnimatedTodayDealsBanner />
         
@@ -315,6 +334,10 @@ export default function HomeScreen() {
             </View>
           )}
         </View>
+
+        <GiftScanBanner />
+        <StoreVisitCard />
+        <AdvertisementCarousel position="homepage_bottom" />
 
         <TrustBadges />
       </ScrollView>

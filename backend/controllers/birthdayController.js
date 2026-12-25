@@ -1,145 +1,161 @@
-import { User, sequelize } from '../models/index.js';
+import { User, Coupon } from '../models/index.js';
 import { Op } from 'sequelize';
+import { shopDateParts } from '../utils/shopTime.js';
+import {
+  BIRTHDAY_DISCOUNTS,
+  BIRTHDAY_LIMITS,
+  birthdayCouponCode,
+  birthdayTodayWhere,
+  createBirthdayCoupon,
+  findWishesSent,
+  hasBirthdayWish,
+  isAutoWishEnabled,
+  isBirthdayToday,
+  sendBirthdayOfferTo,
+  sendBirthdayWishTo,
+} from '../utils/birthdayWish.js';
+import { isLikelyFcmToken } from '../services/notificationService.js';
+
+const USER_ATTRS = ['id', 'name', 'phone', 'email', 'dateOfBirth', 'giftReceived', 'role', 'isActive', 'fcmToken'];
 
 /**
- * @desc    Get today's birthdays
- * @route   GET /api/birthdays/today
- * @access  Private (Admin)
+ * @desc    Get today's birthdays (shop calendar) with this year's wish / offer status
+ * @route   GET /api/birthdays/today?role=customer|all|admin|subadmin
+ * @access  Private (birthdays.manage)
  */
-// birthdayController.js
 export const getTodayBirthdays = async (req, res) => {
   try {
-    const { role = 'customer' } = req.query; // Add query parameter
-    const today = new Date();
-    const todayMonth = today.getMonth() + 1;
-    const todayDate = today.getDate();
-    
-    // Build where clause
-    const where = {
-      dateOfBirth: {
-        [Op.ne]: null
-      },
-      [Op.and]: [
-        sequelize.literal(`MONTH(date_of_birth) = ${todayMonth}`),
-        sequelize.literal(`DAY(date_of_birth) = ${todayDate}`)
-      ],
-      isActive: true
-    };
-    
-    // Add role filter if not 'all'
-    if (role !== 'all') {
-      where.role = role;
-    }
-    
-    const users = await User.findAll({
-      where,
-      attributes: ['id', 'name', 'phone', 'email', 'dateOfBirth', 'giftReceived', 'role'],
-      order: [['role', 'ASC']]
-    });
-    
+    const role = String(req.query.role || 'customer');
+    const now = new Date();
+    const { year } = shopDateParts(now);
+
+    const where = { dateOfBirth: { [Op.ne]: null }, isActive: true, ...birthdayTodayWhere(now) };
+    if (role !== 'all') where.role = ['customer', 'admin', 'subadmin'].includes(role) ? role : 'customer';
+
+    const users = await User.findAll({ where, attributes: USER_ATTRS, order: [['role', 'ASC'], ['name', 'ASC']] });
+    const ids = users.map((u) => u.id);
+    const [wishes, coupons] = await Promise.all([
+      findWishesSent(ids, year),
+      ids.length
+        ? Coupon.findAll({ where: { code: { [Op.in]: ids.map((id) => birthdayCouponCode(id, year)) } }, attributes: ['code', 'discountValue', 'validUntil'], raw: true })
+        : [],
+    ]);
+    const couponByCode = new Map(coupons.map((c) => [c.code, c]));
+
     res.status(200).json({
       success: true,
-      data: users || []
+      data: users.map((u) => {
+        const coupon = couponByCode.get(birthdayCouponCode(u.id, year)) || null;
+        return {
+          id: u.id,
+          name: u.name,
+          phone: u.phone,
+          email: u.email,
+          dateOfBirth: u.dateOfBirth,
+          giftReceived: u.giftReceived,
+          role: u.role,
+          canPush: isLikelyFcmToken(u.fcmToken), // the app is installed and can show a phone alert
+          wishesSent: wishes.has(u.id),
+          wishedAt: wishes.get(u.id) || null,
+          offerSent: Boolean(coupon),
+          couponCode: coupon?.code || null,
+          couponDiscount: coupon ? Number(coupon.discountValue) : null,
+          couponValidUntil: coupon?.validUntil || null,
+        };
+      }),
+      meta: { year, autoWish: isAutoWishEnabled(), discounts: BIRTHDAY_DISCOUNTS, limits: BIRTHDAY_LIMITS },
     });
   } catch (error) {
     console.error('Get today birthdays error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error while fetching today birthdays'
-    });
+    res.status(500).json({ success: false, message: 'Server error while fetching today birthdays' });
   }
 };
 
+const loadBirthdayUser = async (req, res) => {
+  const id = Number(req.params.userId);
+  const user = Number.isInteger(id) && id > 0 ? await User.findByPk(id, { attributes: USER_ATTRS }) : null;
+  if (!user || !user.isActive) {
+    res.status(404).json({ success: false, message: 'User not found' });
+    return null;
+  }
+  if (!isBirthdayToday(user.dateOfBirth)) {
+    res.status(400).json({ success: false, message: "It's not this user's birthday today" });
+    return null;
+  }
+  return user;
+};
+
 /**
- * @desc    Send birthday wish to a user
- * @route   POST /api/birthdays/:userId/wish
- * @access  Private (Admin)
+ * @desc    Send the birthday wish to a user: in-app notification + phone push (if the app is installed)
+ * @route   POST /api/birthdays/:userId/wish   body { title?, message? }  ({name} = first name)
+ * @access  Private (birthdays.manage)
  */
 export const sendBirthdayWish = async (req, res) => {
   try {
-    const user = await User.findByPk(req.params.userId);
-    
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    // customMessage: name the older admin build used
+    const raw = req.body?.message ?? req.body?.customMessage;
+    const message = typeof raw === 'string' ? raw.trim() : '';
+    if (title.length > BIRTHDAY_LIMITS.title) return res.status(400).json({ success: false, message: `Title can be at most ${BIRTHDAY_LIMITS.title} characters.` });
+    if (message.length > BIRTHDAY_LIMITS.message) return res.status(400).json({ success: false, message: `Message can be at most ${BIRTHDAY_LIMITS.message} characters.` });
+
+    const user = await loadBirthdayUser(req, res);
+    if (!user) return undefined;
+
+    const { year } = shopDateParts();
+    if (await hasBirthdayWish(user.id, year)) {
+      return res.status(409).json({ success: false, code: 'ALREADY_WISHED', message: `Birthday wish was already sent to ${user.name} this year.` });
     }
-    
-    // Check if it's actually the user's birthday
-    const today = new Date();
-    const userBirthday = new Date(user.dateOfBirth);
-    if (userBirthday.getMonth() + 1 !== today.getMonth() + 1 || userBirthday.getDate() !== today.getDate()) {
-      return res.status(400).json({
-        success: false,
-        message: "It's not this user's birthday today"
-      });
-    }
-    
-    // TODO: Implement actual birthday wish sending logic
-    // This could be:
-    // 1. Send SMS
-    // 2. Send Email
-    // 3. Send Push Notification
-    // 4. Create a birthday notification in the system
-    
-    // For now, just mark that gift was sent
-    await user.update({ giftReceived: true });
-    
+
+    // A birthday coupon the customer already has this year is mentioned in the wish
+    const coupon = await Coupon.findOne({ where: { code: birthdayCouponCode(user.id, year) } });
+    const { pushed } = await sendBirthdayWishTo(user, { title: title || undefined, message: message || undefined, coupon, year, sentBy: req.user?.id });
+
     res.status(200).json({
       success: true,
-      message: `Birthday wish sent to ${user.name}`,
-      data: {
-        userId: user.id,
-        name: user.name,
-        giftSent: true
-      }
+      message: pushed ? `Birthday wish sent to ${user.name} (app + phone alert)` : `Birthday wish sent to ${user.name} (in the app's notification list)`,
+      data: { userId: user.id, name: user.name, wishesSent: true, pushed },
     });
   } catch (error) {
     console.error('Send birthday wish error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error while sending birthday wish'
-    });
+    res.status(500).json({ success: false, message: 'Server error while sending birthday wish' });
   }
 };
 
 /**
- * @desc    Trigger birthday offer for a user
- * @route   POST /api/birthdays/:userId/offer
- * @access  Private (Admin)
+ * @desc    Give a user this year's personal birthday coupon and tell them (in-app + push)
+ * @route   POST /api/birthdays/:userId/offer   body { discountValue: 10 | 15 | 20 }
+ * @access  Private (birthdays.manage)
  */
 export const sendBirthdayOffer = async (req, res) => {
   try {
-    const user = await User.findByPk(req.params.userId);
-    
-    if (!user) {
-      return res.status(404).json({
+    const discountValue = Number(req.body?.discountValue ?? 15);
+    if (!BIRTHDAY_DISCOUNTS.includes(discountValue)) {
+      return res.status(400).json({ success: false, message: `Discount must be one of ${BIRTHDAY_DISCOUNTS.join(', ')}%.` });
+    }
+
+    const user = await loadBirthdayUser(req, res);
+    if (!user) return undefined;
+
+    const { year } = shopDateParts();
+    const { coupon, created } = await createBirthdayCoupon(user, new Date(), { discountValue });
+    if (!coupon) return res.status(500).json({ success: false, message: 'Could not create the birthday coupon' });
+    if (!created) {
+      return res.status(409).json({
         success: false,
-        message: 'User not found'
+        code: 'ALREADY_OFFERED',
+        message: `${user.name} already has this year's birthday coupon ${coupon.code} (${Number(coupon.discountValue)}% off).`,
       });
     }
-    
-    // TODO: Implement birthday offer logic
-    // This could be:
-    // 1. Create a special birthday coupon for the user
-    // 2. Add birthday bonus points
-    // 3. Send special birthday discount
-    
+
+    const { pushed } = await sendBirthdayOfferTo(user, coupon, { year, sentBy: req.user?.id });
     res.status(200).json({
       success: true,
-      message: `Birthday offer sent to ${user.name}`,
-      data: {
-        userId: user.id,
-        name: user.name,
-        offerSent: true
-      }
+      message: `${discountValue}% birthday coupon ${coupon.code} sent to ${user.name}${pushed ? ' (app + phone alert)' : ''}`,
+      data: { userId: user.id, name: user.name, offerSent: true, couponCode: coupon.code, discountValue, pushed },
     });
   } catch (error) {
     console.error('Send birthday offer error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error while sending birthday offer'
-    });
+    res.status(500).json({ success: false, message: 'Server error while sending birthday offer' });
   }
 };

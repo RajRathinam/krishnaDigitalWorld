@@ -4,6 +4,8 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { processHeroImage, deleteFile } from '../utils/imageProcessor.js';
+import { resolveUploadPath } from '../middleware/upload.js';
+import { removeStoredFiles } from '../utils/fileCleanup.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,16 +36,23 @@ export const createHeroSlider = async (req, res) => {
             throw new Error('Failed to process image: ' + procError.message);
         }
 
-        const newSlide = await HeroSlider.create({
-            title,
-            subtitle,
-            cta,
-            ctaLink,
-            accent,
-            image: imagePath,
-            order: order ? parseInt(order) : 0,
-            isActive: isActive !== undefined ? isActive === 'true' : true
-        });
+        let newSlide;
+        try {
+            newSlide = await HeroSlider.create({
+                title,
+                subtitle,
+                cta,
+                ctaLink,
+                accent,
+                image: imagePath,
+                order: order ? parseInt(order) : 0,
+                isActive: isActive !== undefined ? isActive === 'true' : true
+            });
+        } catch (createError) {
+            // FILE-004: do not leave the processed image behind when the record could not be created
+            await removeStoredFiles([imagePath]);
+            throw createError;
+        }
 
         res.status(201).json({
             success: true,
@@ -55,7 +64,7 @@ export const createHeroSlider = async (req, res) => {
         res.status(500).json({
             success: false,
             message: 'Failed to create hero slider',
-            error: error.message
+            error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
         });
     }
 };
@@ -83,7 +92,7 @@ export const getAllHeroSliders = async (req, res) => {
         res.status(500).json({
             success: false,
             message: 'Failed to fetch hero sliders',
-            error: error.message
+            error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
         });
     }
 };
@@ -112,13 +121,11 @@ export const updateHeroSlider = async (req, res) => {
             isActive: isActive !== undefined ? isActive === 'true' : slider.isActive
         };
 
+        // FILE-003: the new image is processed first; the old file is deleted only after the update is saved
+        let oldImage = null;
+        let newImage = null;
         if (req.file) {
-            // Delete old image if exists
-            const relativePath = slider.image.startsWith('/') ? slider.image.substring(1) : slider.image;
-            const oldPath = path.join(__dirname, '..', relativePath);
-            if (fs.existsSync(oldPath)) {
-                fs.unlinkSync(oldPath);
-            }
+            oldImage = slider.image;
 
             const filename = `hero-${Date.now()}.webp`;
             const tempPath = req.file.path;
@@ -127,14 +134,24 @@ export const updateHeroSlider = async (req, res) => {
             try {
                 await processHeroImage(tempPath, finalPath);
                 deleteFile(tempPath);
-                updateData.image = `/uploads/hero/${filename}`;
+                newImage = `/uploads/hero/${filename}`;
+                updateData.image = newImage;
             } catch (procError) {
                 deleteFile(tempPath);
                 throw new Error('Failed to process image: ' + procError.message);
             }
         }
 
-        await slider.update(updateData);
+        try {
+            await slider.update(updateData);
+        } catch (updateError) {
+            await removeStoredFiles([newImage]);
+            throw updateError;
+        }
+
+        if (newImage && oldImage) {
+            await removeStoredFiles([oldImage], { keep: [newImage] });
+        }
 
         res.status(200).json({
             success: true,
@@ -146,7 +163,7 @@ export const updateHeroSlider = async (req, res) => {
         res.status(500).json({
             success: false,
             message: 'Failed to update hero slider',
-            error: error.message
+            error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
         });
     }
 };
@@ -164,10 +181,9 @@ export const deleteHeroSlider = async (req, res) => {
             });
         }
 
-        // Delete image file
-        const relativePath = slider.image.startsWith('/') ? slider.image.substring(1) : slider.image;
-        const imagePath = path.join(__dirname, '..', relativePath);
-        if (fs.existsSync(imagePath)) {
+        // Delete image file (SEC-007: only inside uploads/)
+        const imagePath = resolveUploadPath(slider.image);
+        if (imagePath && fs.existsSync(imagePath)) {
             fs.unlinkSync(imagePath);
         }
 
@@ -182,7 +198,7 @@ export const deleteHeroSlider = async (req, res) => {
         res.status(500).json({
             success: false,
             message: 'Failed to delete hero slider',
-            error: error.message
+            error: process.env.NODE_ENV === 'development' ? error.message : undefined // SEC-015: details only in development
         });
     }
 };

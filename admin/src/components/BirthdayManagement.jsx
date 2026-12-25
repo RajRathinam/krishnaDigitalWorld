@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Loader2, AlertCircle, Cake, PartyPopper, Send, Gift, Search, Mail, X } from "lucide-react";
+import { Loader2, AlertCircle, Cake, PartyPopper, Send, Gift, Search, Mail, X, Smartphone, Bell, Sparkles } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { TableSkeleton } from "@/components/skeletons/TableSkeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "sonner";
+import { useToast } from "@/hooks/use-toast";
 import api from "@/lib/api";
 import { CheckCircle, Clock, Download } from "lucide-react";
 import {
@@ -19,16 +19,38 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { csvCell } from "@/lib/csv";
+
+// Wish templates: {name} becomes the customer's first name (the backend fills it in)
+const WISH_TEMPLATES = [
+  { id: "warm", label: "Warm wishes", title: "Happy Birthday, {name}! 🎂", message: "Wishing you a wonderful birthday and a year full of joy! Thank you for being a part of the Sri Krishna Digital World family." },
+  { id: "tamil", label: "தமிழ்", title: "இனிய பிறந்தநாள் வாழ்த்துகள், {name}! 🎂", message: "உங்கள் பிறந்தநாள் மகிழ்ச்சியும் வெற்றியும் நிறைந்ததாக அமையட்டும்! - ஸ்ரீ கிருஷ்ணா டிஜிட்டல் வேர்ல்ட்" },
+  { id: "surprise", label: "Surprise inside", title: "Happy Birthday, {name}! 🎁", message: "Celebrate your special day with us! A birthday surprise is waiting for you in the app." },
+  { id: "short", label: "Short & sweet", title: "Happy Birthday {name}! 🎉", message: "Have a fantastic day! Best wishes from Sri Krishna Digital World." },
+];
+const WISH_TITLE_MAX = 100;
+const WISH_MESSAGE_MAX = 500;
+const OFFER_DISCOUNTS = [10, 15, 20];
+const firstNameOf = (name) => String(name || "").trim().split(/\s+/)[0] || "Customer";
+const fillName = (text, name) => String(text || "").replace(/\{name\}/gi, firstNameOf(name));
+
 export const BirthdayManagement = () => {
+  const { toast } = useToast();
   const [customers, setCustomers] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [searchInput, setSearchInput] = useState("");
-  const [filterPeriod, setFilterPeriod] = useState("today");
-  const [filterRole, setFilterRole] = useState("all");
+  const [filterPeriod] = useState("today");
+  const [filterRole] = useState("all");
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [wishesDialogOpen, setWishesDialogOpen] = useState(false);
   const [offerDialogOpen, setOfferDialogOpen] = useState(false);
-  const [customMessage, setCustomMessage] = useState("");
+  const [customMessage, setCustomMessage] = useState(WISH_TEMPLATES[0].message);
+  const [wishTitle, setWishTitle] = useState(WISH_TEMPLATES[0].title);
+  const [wishTemplate, setWishTemplate] = useState(WISH_TEMPLATES[0].id);
+  const [bulkTemplate, setBulkTemplate] = useState(WISH_TEMPLATES[0].id);
+  const [offerDiscount, setOfferDiscount] = useState(15);
+  const [sendingOffer, setSendingOffer] = useState(false);
+  const [autoWish, setAutoWish] = useState(null); // backend: daily job also sends the wish
   const [loading, setLoading] = useState(true);
   const [sendingWishes, setSendingWishes] = useState(false);
   const [bulkWishDialogOpen, setBulkWishDialogOpen] = useState(false);
@@ -78,14 +100,18 @@ export const BirthdayManagement = () => {
             age: age,
             totalOrders: 0,
             totalSpent: 0,
-            wishesSent: user.giftReceived || false,
-            offerSent: false,
+            wishesSent: Boolean(user.wishesSent),
+            offerSent: Boolean(user.offerSent),
+            couponCode: user.couponCode || null,
+            couponDiscount: user.couponDiscount ?? null,
+            canPush: Boolean(user.canPush),
             giftReceived: user.giftReceived || false,
             role: user.role || "customer"
           };
         });
         console.log("Transformed data:", transformedData);
         setCustomers(transformedData);
+        setAutoWish(response.data.meta?.autoWish ?? null);
         // Prepare names for bulk wish toast
         const unsentNames = transformedData
           .filter(c => !c.wishesSent)
@@ -178,16 +204,15 @@ export const BirthdayManagement = () => {
   const handleSendWishes = async (customer) => {
     try {
       setSendingWishes(true);
-      const response = await api.post(`/birthdays/${customer.userId}/wish`, { customMessage });
+      const response = await api.post(`/birthdays/${customer.userId}/wish`, { title: wishTitle.trim(), message: customMessage.trim() });
       if (response.data.success) {
         // Update local state
-        setCustomers(customers.map(c => c.userId === customer.userId ? { ...c, wishesSent: true, giftReceived: true } : c));
+        setCustomers(customers.map(c => c.userId === customer.userId ? { ...c, wishesSent: true } : c));
         setWishesDialogOpen(false);
         setSelectedCustomer(null);
-        setCustomMessage("");
         toast({
           title: "Birthday wishes sent! 🎂",
-          description: `Birthday message sent to ${customer.name}`,
+          description: response.data.message || `Birthday message sent to ${customer.name}`,
         });
         // Refresh the list
         fetchBirthdays();
@@ -195,6 +220,7 @@ export const BirthdayManagement = () => {
     }
     catch (error) {
       console.error("Failed to send wishes:", error);
+      if (error.response?.status === 409) fetchBirthdays(); // already sent: show the real status
       toast({
         title: "Error",
         description: error.response?.data?.message || "Failed to send birthday wishes",
@@ -207,24 +233,30 @@ export const BirthdayManagement = () => {
   };
   const handleSendOffer = async (customer) => {
     try {
-      const response = await api.post(`/birthdays/${customer.userId}/offer`, {});
+      setSendingOffer(true);
+      const response = await api.post(`/birthdays/${customer.userId}/offer`, { discountValue: offerDiscount });
       if (response.data.success) {
-        setCustomers(customers.map(c => c.userId === customer.userId ? { ...c, offerSent: true } : c));
+        const d = response.data.data || {};
+        setCustomers(customers.map(c => c.userId === customer.userId ? { ...c, offerSent: true, couponCode: d.couponCode || c.couponCode, couponDiscount: d.discountValue ?? c.couponDiscount } : c));
         setOfferDialogOpen(false);
         setSelectedCustomer(null);
         toast({
           title: "Birthday offer sent! 🎁",
-          description: `Special birthday offer sent to ${customer.name}`,
+          description: response.data.message || `Special birthday offer sent to ${customer.name}`,
         });
       }
     }
     catch (error) {
       console.error("Failed to send offer:", error);
+      if (error.response?.status === 409) fetchBirthdays();
       toast({
         title: "Error",
         description: error.response?.data?.message || "Failed to send birthday offer",
         variant: "destructive"
       });
+    }
+    finally {
+      setSendingOffer(false);
     }
   };
   const handleBulkSendWishes = async () => {
@@ -239,25 +271,24 @@ export const BirthdayManagement = () => {
         setBulkWishDialogOpen(false);
         return;
       }
-      // Send wishes to all unsent customers
-      const promises = unsentCustomers.map(customer => api.post(`/birthdays/${customer.userId}/wish`, {}));
-      const results = await Promise.all(promises);
+      // Send wishes to all unsent customers (one failure does not stop the others)
+      const tpl = WISH_TEMPLATES.find(t => t.id === bulkTemplate) || WISH_TEMPLATES[0];
+      const results = await Promise.allSettled(unsentCustomers.map(customer => api.post(`/birthdays/${customer.userId}/wish`, { title: tpl.title, message: tpl.message })));
+      const sentIds = new Set(unsentCustomers.filter((_, i) => results[i].status === "fulfilled").map(c => c.userId));
+      const failed = results.length - sentIds.size;
       // Update local state for all successful sends
-      setCustomers(customers.map(c => {
-        const wasSent = unsentCustomers.find(u => u.userId === c.userId);
-        if (wasSent) {
-          return { ...c, wishesSent: true, giftReceived: true };
-        }
-        return c;
-      }));
+      setCustomers(customers.map(c => (sentIds.has(c.userId) ? { ...c, wishesSent: true } : c)));
+      if (failed > 0) {
+        toast({ title: `${failed} wish(es) could not be sent`, description: "The list was refreshed with the real status.", variant: "destructive" });
+      }
       // Show toast with all names
-      if (unsentCustomers.length > 0) {
+      if (sentIds.size > 0) {
         toast({
           title: "Bulk wishes sent successfully! 🎉",
           description: (<div className="mt-2">
             <p className="font-medium">Birthday wishes sent to:</p>
             <div className="mt-1 text-sm text-muted-foreground max-h-32 overflow-y-auto">
-              {unsentCustomers.map((customer, index) => (<div key={customer.id} className="py-1">
+              {unsentCustomers.filter(c => sentIds.has(c.userId)).map((customer, index) => (<div key={customer.id} className="py-1">
                 {index + 1}. {customer.name} ({customer.email})
               </div>))}
             </div>
@@ -293,15 +324,6 @@ export const BirthdayManagement = () => {
     setBulkWishNames(unsentCustomers.map(c => c.name));
     setBulkWishDialogOpen(true);
   };
-  const handleRefresh = () => {
-    fetchBirthdays();
-  };
-
-  const handlePageSizeChange = (newSize) => {
-    setPageSize(newSize);
-    setPage(1);
-  };
-
   const handleExportBirthdays = () => {
     const dataToExport = getFilteredCustomers();
     if (!dataToExport.length) {
@@ -311,7 +333,7 @@ export const BirthdayManagement = () => {
     
     setExporting(true);
     try {
-      const esc = (v) => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g,'""')}"` : s; };
+      const esc = csvCell; // SEC-024: formula-safe CSV cell
       const headers = ["Customer ID", "Name", "Email", "Phone", "Birthday", "Age", "Role", "Wishes Sent", "Offer Sent"].join(",");
       const rows = dataToExport.map(c => {
         return [
@@ -343,7 +365,7 @@ export const BirthdayManagement = () => {
     return (
       <div className="space-y-6 animate-in fade-in duration-500">
         {/* Skeleton Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <Card key={i}>
               <CardContent className="p-4">
@@ -408,7 +430,7 @@ export const BirthdayManagement = () => {
     </Card>)}
 
     {/* Stats */}
-<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+<div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
   {[
     {
       label: "Today's Birthdays",
@@ -440,14 +462,14 @@ export const BirthdayManagement = () => {
     }
   ].map((stat, index) => (
     <Card key={index}>
-      <CardContent className="p-6">
-        <div className="flex items-center gap-4">
-          <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${stat.bg} ${stat.color}`}>
-            <stat.icon className="h-6 w-6" />
+      <CardContent className="p-3 sm:p-6">
+        <div className="flex items-center gap-2 sm:gap-4">
+          <div className={`w-9 h-9 sm:w-12 sm:h-12 rounded-lg flex items-center justify-center shrink-0 ${stat.bg} ${stat.color}`}>
+            <stat.icon className="h-5 w-5 sm:h-6 sm:w-6" />
           </div>
           <div>
-            <p className="text-sm text-muted-foreground">{stat.label}</p>
-            <p className={`text-2xl font-bold ${index === 0 ? "" : stat.color}`}>
+            <p className="text-xs sm:text-sm text-muted-foreground">{stat.label}</p>
+            <p className={`text-xl sm:text-2xl font-bold ${index === 0 ? "" : stat.color}`}>
               {stat.value}
             </p>
           </div>
@@ -483,11 +505,20 @@ export const BirthdayManagement = () => {
       </CardContent>
     </Card>)}
 
+    {autoWish !== null && (<div className="flex items-start gap-2 rounded-md border bg-card p-3 text-sm text-muted-foreground">
+      <Sparkles className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
+      <span>
+        {autoWish
+          ? <>Automatic: every day at 9 AM each birthday customer gets a <b>15% birthday coupon</b> and a <b>birthday wish</b> (app notification + phone alert). Use the buttons below to send a personal wish or a different offer before that.</>
+          : <>Automatic wishes are off (BIRTHDAY_AUTO_WISH=false): the 9 AM job only creates the 15% birthday coupon. Send wishes from here.</>}
+      </span>
+    </div>)}
+
     {/* Birthday List */}
     <Card>
-      <CardHeader className="flex flex-col gap-4 md:flex-row items-center justify-between pb-4">
-        <div>
-          <CardTitle className="flex items-center gap-2">
+      <CardHeader className="flex flex-col gap-4 md:flex-row md:items-center justify-between space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
+        <div className="w-full md:w-auto">
+          <CardTitle className="flex items-center gap-2 text-xl sm:text-2xl">
             <Gift className="h-5 w-5" />
             Birthday Calendar
           </CardTitle>
@@ -497,7 +528,7 @@ export const BirthdayManagement = () => {
         </div>
         
           <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-            <div className="flex flex-1 md:w-[250px] gap-2">
+            <div className="flex w-full sm:w-auto sm:flex-1 md:w-[250px] gap-2">
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -513,7 +544,7 @@ export const BirthdayManagement = () => {
               </Button>
             </div>
 
-          <div className="flex items-center gap-2 border-l pl-3 ml-1">
+          <div className="flex items-center gap-2 sm:border-l sm:pl-3 sm:ml-1">
             <span className="text-xs text-muted-foreground whitespace-nowrap">Show:</span>
             <Select value={pageSize.toString()} onValueChange={v => { setPageSize(v === "all" ? "all" : parseInt(v)); setPage(1); }} disabled={loading}>
               <SelectTrigger className="w-[80px] h-9 text-sm"><SelectValue /></SelectTrigger>
@@ -540,7 +571,7 @@ export const BirthdayManagement = () => {
             Check if users have their birth dates set in the database.
           </p>
         </div>) : (<div className="overflow-x-auto">
-          <Table>
+          <Table className="min-w-[800px]">
             <TableHeader>
               <TableRow>
                 <TableHead>Customer</TableHead>
@@ -590,24 +621,31 @@ export const BirthdayManagement = () => {
                       {customer.wishesSent && (<Badge variant="outline" className="bg-green-50 text-green-700 text-xs">
                         Wishes ✓
                       </Badge>)}
-                      {customer.offerSent && (<Badge variant="outline" className="bg-blue-50 text-blue-700 text-xs">
-                        Offer ✓
+                      {customer.offerSent && (<Badge variant="outline" className="bg-blue-50 text-blue-700 text-xs" title={customer.couponCode || ""}>
+                        Offer ✓{customer.couponDiscount ? ` ${customer.couponDiscount}%` : ""}
                       </Badge>)}
                       {!customer.wishesSent && !customer.offerSent && (<Badge variant="outline" className="text-muted-foreground text-xs">
                         Pending
                       </Badge>)}
                     </div>
+                    <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground" title={customer.canPush ? "The app is installed: the wish also shows as a phone alert" : "No app token: the wish shows in the app's notification list only"}>
+                      {customer.canPush ? <><Smartphone className="h-3 w-3 text-green-600" /> Phone alert</> : <><Bell className="h-3 w-3" /> In-app only</>}
+                    </p>
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-1">
                       <Button size="sm" variant={customer.wishesSent ? "outline" : "default"} disabled={customer.wishesSent || sendingWishes} onClick={() => {
                         setSelectedCustomer(customer);
+                        const tpl = WISH_TEMPLATES.find(t => t.id === wishTemplate) || WISH_TEMPLATES[0];
+                        setWishTitle(tpl.title);
+                        setCustomMessage(tpl.message);
                         setWishesDialogOpen(true);
                       }}>
                         {sendingWishes ? (<Loader2 className="h-3 w-3 animate-spin" />) : ("🎂 Wish")}
                       </Button>
                       <Button size="sm" variant="outline" disabled={customer.offerSent || sendingWishes} onClick={() => {
                         setSelectedCustomer(customer);
+                        setOfferDiscount(15);
                         setOfferDialogOpen(true);
                       }}>
                         🎁 Offer
@@ -657,8 +695,8 @@ export const BirthdayManagement = () => {
 
     {/* Bulk Wish Confirmation Dialog - Custom Implementation */}
     {bulkWishDialogOpen && (<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg shadow-lg max-w-md w-full max-h-[80vh] overflow-hidden">
-        <div className="flex items-center justify-between p-6 border-b">
+      <div className="bg-white rounded-lg shadow-lg max-w-md w-full max-h-[85vh] overflow-hidden flex flex-col">
+        <div className="flex items-start justify-between gap-2 p-4 sm:p-6 border-b">
           <div>
             <h3 className="text-lg font-semibold">Send Birthday Wishes to All</h3>
             <p className="text-sm text-muted-foreground mt-1">
@@ -670,7 +708,17 @@ export const BirthdayManagement = () => {
           </Button>
         </div>
 
-        <div className="p-6 overflow-y-auto max-h-[40vh]">
+        <div className="p-4 sm:p-6 overflow-y-auto max-h-[40vh]">
+          <p className="font-medium mb-2">Message:</p>
+          <Select value={bulkTemplate} onValueChange={setBulkTemplate}>
+            <SelectTrigger className="mb-2"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {WISH_TEMPLATES.map(t => <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground mb-4">
+            {(WISH_TEMPLATES.find(t => t.id === bulkTemplate) || WISH_TEMPLATES[0]).message}
+          </p>
           <p className="font-medium mb-3">Recipients:</p>
           <div className="space-y-2">
             {bulkWishNames.map((name, index) => (<div key={index} className="flex items-center gap-3 p-2 bg-muted/50 rounded">
@@ -682,7 +730,7 @@ export const BirthdayManagement = () => {
           </div>
         </div>
 
-        <div className="p-6 border-t flex justify-end gap-3">
+        <div className="p-4 sm:p-6 border-t flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3">
           <Button variant="outline" onClick={() => setBulkWishDialogOpen(false)} disabled={sendingWishes}>
             Cancel
           </Button>
@@ -712,16 +760,41 @@ export const BirthdayManagement = () => {
             <p className="text-sm font-medium">{selectedCustomer?.name}</p>
             <p className="text-xs text-muted-foreground">{selectedCustomer?.email}</p>
           </div>
-          <Textarea placeholder="Add a personal message (optional)..." value={customMessage} onChange={(e) => setCustomMessage(e.target.value)} rows={4} />
+          <div className="flex flex-wrap gap-2">
+            {WISH_TEMPLATES.map(t => (
+              <Button key={t.id} type="button" size="sm" variant={wishTemplate === t.id ? "default" : "outline"}
+                onClick={() => { setWishTemplate(t.id); setWishTitle(t.title); setCustomMessage(t.message); }}>
+                {t.label}
+              </Button>
+            ))}
+          </div>
+          <div className="space-y-1">
+            <div className="flex justify-between text-xs text-muted-foreground"><span>Title</span><span>{wishTitle.length}/{WISH_TITLE_MAX}</span></div>
+            <Input value={wishTitle} maxLength={WISH_TITLE_MAX} onChange={(e) => setWishTitle(e.target.value)} placeholder="Happy Birthday, {name}! 🎂" />
+          </div>
+          <div className="space-y-1">
+            <div className="flex justify-between text-xs text-muted-foreground"><span>Message</span><span>{customMessage.length}/{WISH_MESSAGE_MAX}</span></div>
+            <Textarea value={customMessage} maxLength={WISH_MESSAGE_MAX} onChange={(e) => setCustomMessage(e.target.value)} rows={4} />
+          </div>
+          <div className="rounded-xl bg-gray-900 p-3">
+            <div className="rounded-lg bg-white p-3 shadow">
+              <div className="flex items-center gap-2 text-[11px] text-gray-500"><Bell className="h-3 w-3 text-amber-500" /> Sri Krishna Digital · now</div>
+              <p className="mt-1 text-sm font-semibold text-gray-900 break-words">{fillName(wishTitle, selectedCustomer?.name) || "Happy Birthday!"}</p>
+              <p className="text-xs text-gray-600 break-words whitespace-pre-line">{fillName(customMessage, selectedCustomer?.name) || "Wishing you a wonderful birthday!"}</p>
+              {selectedCustomer?.couponCode && (
+                <p className="mt-1 text-xs text-gray-600">+ their birthday coupon {selectedCustomer.couponCode}</p>
+              )}
+            </div>
+          </div>
           <p className="text-xs text-muted-foreground">
-            A standard birthday greeting will be sent along with any custom message.
+            {"{name}"} is replaced with the first name. Goes to the app&apos;s notification list{selectedCustomer?.canPush ? " and as a phone alert" : " (no phone alert: the customer has not installed the latest app)"}.
           </p>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setWishesDialogOpen(false)}>
             Cancel
           </Button>
-          <Button onClick={() => selectedCustomer && handleSendWishes(selectedCustomer)} disabled={sendingWishes}>
+          <Button onClick={() => selectedCustomer && handleSendWishes(selectedCustomer)} disabled={sendingWishes || !wishTitle.trim() || !customMessage.trim()}>
             {sendingWishes ? (<>
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               Sending...
@@ -752,32 +825,26 @@ export const BirthdayManagement = () => {
               {selectedCustomer?.role} | Birthday: {selectedCustomer?.dob}
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Button variant="outline" className="h-auto py-4 flex flex-col">
-              <span className="text-lg">10%</span>
-              <span className="text-xs text-muted-foreground">Discount</span>
-            </Button>
-            <Button variant="outline" className="h-auto py-4 flex flex-col">
-              <span className="text-lg">15%</span>
-              <span className="text-xs text-muted-foreground">Discount</span>
-            </Button>
-            <Button variant="outline" className="h-auto py-4 flex flex-col">
-              <span className="text-lg">20%</span>
-              <span className="text-xs text-muted-foreground">Discount</span>
-            </Button>
-            <Button variant="outline" className="h-auto py-4 flex flex-col">
-              <span className="text-lg">🎁</span>
-              <span className="text-xs text-muted-foreground">Free Gift</span>
-            </Button>
+          <div className="grid grid-cols-3 gap-3">
+            {OFFER_DISCOUNTS.map(d => (
+              <Button key={d} type="button" variant={offerDiscount === d ? "default" : "outline"} className="h-auto py-4 flex flex-col" onClick={() => setOfferDiscount(d)}>
+                <span className="text-lg">{d}%</span>
+                <span className={`text-xs ${offerDiscount === d ? "text-primary-foreground/80" : "text-muted-foreground"}`}>Discount</span>
+              </Button>
+            ))}
           </div>
+          <p className="text-xs text-muted-foreground">
+            Personal coupon (only this customer, one use): {offerDiscount}% off up to ₹1,000 on orders above ₹500, valid 7 days.
+            It appears in their coupons and they get a notification{selectedCustomer?.canPush ? " + phone alert" : ""}.
+          </p>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOfferDialogOpen(false)}>
             Cancel
           </Button>
-          <Button onClick={() => selectedCustomer && handleSendOffer(selectedCustomer)}>
-            <Gift className="h-4 w-4 mr-2" />
-            Send Offer
+          <Button onClick={() => selectedCustomer && handleSendOffer(selectedCustomer)} disabled={sendingOffer}>
+            {sendingOffer ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Gift className="h-4 w-4 mr-2" />}
+            Send {offerDiscount}% Offer
           </Button>
         </DialogFooter>
       </DialogContent>

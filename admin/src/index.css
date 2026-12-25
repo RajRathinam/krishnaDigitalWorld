@@ -4,89 +4,90 @@
 
 @layer base {
   :root {
-    /* Yellow & Gray Theme */
-    --background: 0 0% 98%;
-    --foreground: 220 10% 15%;
+    /* Admin theme: indigo primary, brand gold highlight, dark navy sidebar (2026-12-25 redesign) */
+    --background: 225 33% 97%;
+    --foreground: 224 32% 14%;
 
     --card: 0 0% 100%;
-    --card-foreground: 220 10% 15%;
+    --card-foreground: 224 32% 14%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 220 10% 15%;
+    --popover-foreground: 224 32% 14%;
 
-    /* Primary - Dark Gray */
-    --primary: 220 10% 15%;
-    --primary-foreground: 0 0% 98%;
+    /* Primary - Indigo */
+    --primary: 243 75% 59%;
+    --primary-foreground: 0 0% 100%;
 
-    /* Secondary - Light Gray */
-    --secondary: 220 8% 94%;
-    --secondary-foreground: 220 10% 25%;
+    /* Secondary - soft indigo gray */
+    --secondary: 226 50% 95%;
+    --secondary-foreground: 243 47% 30%;
 
-    --muted: 220 6% 92%;
-    --muted-foreground: 220 6% 45%;
+    --muted: 225 30% 95%;
+    --muted-foreground: 220 12% 44%;
 
-    /* Accent - Golden Yellow */
-    --accent: 45 95% 50%;
-    --accent-foreground: 220 10% 10%;
+    /* Accent - hover / highlight tint (menus, ghost and outline buttons, select items) */
+    --accent: 238 100% 97%;
+    --accent-foreground: 243 60% 35%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 220 8% 88%;
-    --input: 220 8% 88%;
-    --ring: 45 95% 50%;
+    --border: 225 25% 90%;
+    --input: 225 25% 87%;
+    --ring: 243 75% 59%;
 
-    --radius: 0.5rem;
+    --radius: 0.625rem;
 
-    /* Extended palette */
-    --gold: 45 95% 50%;
+    /* Extended palette (brand gold of the store) */
+    --gold: 43 96% 56%;
     --yellow-light: 48 100% 60%;
-    --gray-dark: 220 10% 25%;
+    --gray-dark: 224 25% 25%;
 
     /* Shadows */
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
-    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
-    --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.08);
-    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.1);
+    --shadow-xs: 0 1px 2px rgba(17, 24, 48, 0.05);
+    --shadow-sm: 0 2px 8px rgba(17, 24, 48, 0.06);
+    --shadow-md: 0 6px 18px rgba(17, 24, 48, 0.08);
+    --shadow-lg: 0 12px 32px rgba(17, 24, 48, 0.12);
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 220 10% 25%;
-    --sidebar-primary: 220 10% 15%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 220 8% 94%;
-    --sidebar-accent-foreground: 220 10% 25%;
-    --sidebar-border: 220 8% 88%;
-    --sidebar-ring: 45 95% 50%;
+    /* Sidebar - dark navy */
+    --sidebar-background: 228 45% 12%;
+    --sidebar-foreground: 226 30% 80%;
+    --sidebar-primary: 243 75% 59%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 228 35% 19%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 228 30% 20%;
+    --sidebar-ring: 243 75% 65%;
   }
 
   .dark {
-    --background: 220 10% 8%;
-    --foreground: 220 6% 92%;
-    --card: 220 10% 11%;
-    --card-foreground: 220 6% 92%;
-    --popover: 220 10% 11%;
-    --popover-foreground: 220 6% 92%;
-    --primary: 220 6% 92%;
-    --primary-foreground: 220 10% 8%;
-    --secondary: 220 8% 16%;
-    --secondary-foreground: 220 6% 85%;
-    --muted: 220 6% 18%;
-    --muted-foreground: 220 6% 55%;
-    --accent: 45 90% 55%;
-    --accent-foreground: 220 10% 10%;
+    --background: 228 40% 8%;
+    --foreground: 226 30% 92%;
+    --card: 228 38% 11%;
+    --card-foreground: 226 30% 92%;
+    --popover: 228 38% 11%;
+    --popover-foreground: 226 30% 92%;
+    --primary: 243 85% 68%;
+    --primary-foreground: 228 45% 10%;
+    --secondary: 228 30% 17%;
+    --secondary-foreground: 226 30% 88%;
+    --muted: 228 30% 16%;
+    --muted-foreground: 226 15% 62%;
+    --accent: 243 40% 20%;
+    --accent-foreground: 238 100% 92%;
     --destructive: 0 62% 50%;
     --destructive-foreground: 0 0% 95%;
-    --border: 220 8% 18%;
-    --input: 220 8% 18%;
-    --ring: 45 90% 55%;
-    --sidebar-background: 220 10% 10%;
-    --sidebar-foreground: 220 6% 85%;
-    --sidebar-primary: 220 6% 92%;
-    --sidebar-primary-foreground: 220 10% 8%;
-    --sidebar-accent: 220 8% 14%;
-    --sidebar-accent-foreground: 220 6% 85%;
-    --sidebar-border: 220 8% 16%;
-    --sidebar-ring: 45 90% 55%;
+    --border: 228 28% 19%;
+    --input: 228 28% 21%;
+    --ring: 243 85% 68%;
+    --sidebar-background: 228 45% 7%;
+    --sidebar-foreground: 226 30% 80%;
+    --sidebar-primary: 243 85% 68%;
+    --sidebar-primary-foreground: 228 45% 10%;
+    --sidebar-accent: 228 35% 14%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 228 30% 16%;
+    --sidebar-ring: 243 85% 68%;
   }
 }
 
@@ -118,7 +119,7 @@
   }
 
   .btn-primary {
-    @apply bg-accent text-accent-foreground font-medium py-3 px-6 rounded-md 
+    @apply bg-gold text-gray-900 font-medium py-3 px-6 rounded-md 
            hover:opacity-90 transition-all duration-200;
   }
 
@@ -137,11 +138,11 @@
   }
 
   .discount-badge {
-    @apply bg-accent text-accent-foreground text-xs font-medium px-2 py-0.5 rounded;
+    @apply bg-gold text-gray-900 text-xs font-medium px-2 py-0.5 rounded;
   }
 
   .deal-badge {
-    @apply bg-accent text-accent-foreground text-xs font-medium px-2.5 py-1 rounded;
+    @apply bg-gold text-gray-900 text-xs font-medium px-2.5 py-1 rounded;
   }
 }
 
@@ -311,8 +312,8 @@
 
   /* Glow animation */
   @keyframes glow {
-    0%, 100% { box-shadow: 0 0 20px hsl(var(--accent) / 0.2); }
-    50% { box-shadow: 0 0 35px hsl(var(--accent) / 0.4); }
+    0%, 100% { box-shadow: 0 0 20px hsl(var(--gold) / 0.2); }
+    50% { box-shadow: 0 0 35px hsl(var(--gold) / 0.4); }
   }
 
   .animate-glow {

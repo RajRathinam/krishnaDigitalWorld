@@ -1,0 +1,101 @@
+# Backend Documentation - KrishnaDigitalWorld
+
+## 📂 Folder Structure
+```
+backend/
+├── config/             # Database & environment configurations
+├── controllers/        # Business logic for each route
+├── middleware/         # Auth, validation, upload, and rate-limiting
+├── models/             # Sequelize models & associations
+├── routes/             # API endpoint definitions
+├── services/           # External services (OTP, SMS, Email)
+├── utils/              # Helper functions (JWT, slug, image processing)
+├── uploads/            # Static files storage
+├── server.js           # Main entry point
+└── package.json        # Dependencies and scripts
+```
+
+## 🔐 Authentication Flow
+- **Mechanism**: JWT (JSON Web Token) with OTP-based login.
+- **Flow**: 
+  1. User requests OTP via `/api/auth/login` or `/api/auth/register`.
+  2. OTP is sent via SMS/Email (simulated or real).
+  3. User verifies OTP via `/api/auth/verify-login` or `/api/auth/verify-otp`.
+  4. Backend generates a JWT and sends it back (attached to a cookie or in response).
+  5. Subsequent requests use the `Authorization: Bearer <token>` header or cookie.
+- **Middleware**: `authenticate` verifies the token, `requireAdmin`/`requireCustomer` checks roles.
+
+## 🛠️ Middleware Explanation
+- **authenticate**: Verifies JWT, extracts user ID, and attaches user object to `req`.
+- **requireAdmin/requireSubadmin**: Ensures the user has the appropriate administrative role.
+- **validation**: Uses schema-based validation for request bodies (Orders, Auth, Products).
+- **upload.js**: Handles multi-part/form-data for product and category image uploads using Multer.
+- **rateLimiter**: Prevents brute-force on OTP and Admin routes.
+
+## 📡 API Endpoints
+
+### 🔑 Auth APIs
+| Endpoint | Method | Purpose | Request Body | Response |
+|----------|---------|---------|--------------|-----------|
+| `/api/auth/register` | POST | Request OTP for registration | `{ name, phone, email }` | Success/Failure + OTP info |
+| `/api/auth/verify-otp` | POST | Verify registration OTP | `{ phone, otp }` | User + JWT Token |
+| `/api/auth/login` | POST | Request OTP for login | `{ phone }` | Success/Failure |
+| `/api/auth/verify-login` | POST | Verify login OTP | `{ phone, otp }` | User + JWT Token |
+| `/api/auth/me` | GET | Get current user profile | None | User Profile Data |
+| `/api/auth/me` | PUT | Update user profile | `{ name, email, DOB }` | Updated Profile |
+| `/api/auth/addresses` | POST | Add additional address | `{ street, city, ... }` | All Addresses |
+
+### 📦 Product APIs
+| Endpoint | Method | Purpose | Request Body | Response |
+|----------|---------|---------|--------------|-----------|
+| `/api/products` | GET | List all products with filters | Query Params | List of Products + Meta |
+| `/api/products/:id` | GET | Get product details by ID/Slug | None | Single Product Detail |
+| `/api/products` | POST | Create product (Admin) | Multipart Form | Created Product |
+| `/api/products/:id` | PUT | Update product (Admin) | Multipart Form | Updated Product |
+| `/api/products/:id` | DELETE | Delete product (Admin) | None | Success Message |
+
+### 🛒 Order APIs
+| Endpoint | Method | Purpose | Request Body | Response |
+|----------|---------|---------|--------------|-----------|
+| `/api/orders` | POST | Place a new order | `{ items, address, payment }` | Created Order |
+| `/api/orders` | GET | Get user's order history | Query Params | List of Orders |
+| `/api/orders/:id` | GET | Get specific order detail | None | Order Details |
+| `/api/orders/track/:trackId`| GET | Track order publicly | None | Tracking Status |
+| `/api/admin/orders` | GET | List all orders (Admin) | Query Params | List of all Orders |
+| `/api/admin/orders/:id/status`| PUT | Update order status | `{ status }` | Updated Order |
+
+## 🗄️ Database Schema (Core Models)
+
+### User
+- `id`: Integer (PK)
+- `name`: String
+- `phone`: String (Unique)
+- `email`: String (Unique)
+- `role`: Enum (customer, subadmin, admin)
+- `address`: JSON (Primary)
+- `additionalAddresses`: JSON (Array)
+- `isVerified`: Boolean
+
+### Product
+- `id`: Integer (PK)
+- `code`: String
+- `name`: String
+- `slug`: String (Unique)
+- `price`: Decimal
+- `discountPrice`: Decimal
+- `stock`: JSON (Per-color stock)
+- `colorsAndImages`: JSON (Color-mapped images)
+- `categoryId`: Integer (FK)
+- `brandId`: Integer (FK)
+- `isActive`: Boolean
+
+### Order
+- `id`: Integer (PK)
+- `orderNumber`: String (Unique)
+- `userId`: Integer (FK)
+- `orderItems`: JSON (Product snapshot)
+- `totalPrice`: Decimal
+- `finalAmount`: Decimal
+- `paymentStatus`: Enum (pending, paid, failed)
+- `orderStatus`: Enum (pending, shipped, delivered, etc.)
+- `trackingId`: String

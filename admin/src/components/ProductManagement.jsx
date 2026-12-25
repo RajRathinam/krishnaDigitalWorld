@@ -22,6 +22,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import api from "@/lib/api";
+import { ADMIN_PAGE_SIZE, fetchAllPages } from "@/lib/pagination";
 import { getImageUrl } from "@/lib/utils";
 
 export const ProductManagement = () => {
@@ -129,7 +130,7 @@ export const ProductManagement = () => {
         api.get("/products", { 
           params: { 
             page: currentPage, 
-            limit: pageSize === "all" ? 999999 : pageSize, 
+            limit: pageSize === "all" ? ADMIN_PAGE_SIZE : pageSize, 
             search: searchTerm,
             categoryId: filterCategory !== "all" ? filterCategory : undefined,
             includeInactive: true,
@@ -211,7 +212,6 @@ export const ProductManagement = () => {
 
   // Pagination is handled by backend
   const totalPages = pagination.totalPages || 1;
-  const paginatedProducts = products;
 
   const handlePageChange = (page) => {
     setCurrentPage(page);
@@ -221,18 +221,20 @@ export const ProductManagement = () => {
   const handleExport = async () => {
     try {
       setExporting(true);
-      const res = await api.get("/products", {
-        params: {
-          page: 1,
-          limit: 999999,
-          search: searchTerm,
-          categoryId: filterCategory !== "all" ? filterCategory : undefined,
-          includeInactive: true
-        }
+      // PERF-001: page through all products (server returns max 2000 per request)
+      const exportData = await fetchAllPages(async (page, limit) => {
+        const res = await api.get("/products", {
+          params: {
+            page,
+            limit,
+            search: searchTerm,
+            categoryId: filterCategory !== "all" ? filterCategory : undefined,
+            includeInactive: true
+          }
+        });
+        const responseData = res.data?.data || res.data;
+        return Array.isArray(responseData) ? responseData : (responseData?.products || []);
       });
-      
-      const responseData = res.data?.data || res.data;
-      const exportData = Array.isArray(responseData) ? responseData : (responseData?.products || []);
       
       if (exportData.length === 0) {
         toast({ title: "No data", description: "No products found to export.", variant: "destructive" });
@@ -535,7 +537,7 @@ export const ProductManagement = () => {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Stats Overview - Updated to include new flags */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
         {loading ? (
           // Skeleton Stats Cards
           Array.from({ length: 6 }).map((_, i) => (
@@ -561,14 +563,14 @@ export const ProductManagement = () => {
             { label: "Out of Stock", val: stats.outOfStock, icon: AlertTriangle, color: "text-red-600", bg: "bg-red-100" },
           ].map((s, i) => (
             <Card key={i}>
-              <CardContent className="p-6">
-                <div className="flex items-center gap-4">
-                  <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${s.bg} ${s.color}`}>
-                    <s.icon className="h-6 w-6" />
+              <CardContent className="p-3 sm:p-6">
+                <div className="flex items-center gap-2 sm:gap-4">
+                  <div className={`w-9 h-9 sm:w-12 sm:h-12 rounded-lg flex items-center justify-center shrink-0 ${s.bg} ${s.color}`}>
+                    <s.icon className="h-5 w-5 sm:h-6 sm:w-6" />
                   </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">{s.label}</p>
-                    <p className="text-2xl font-bold">{s.val}</p>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm text-muted-foreground truncate">{s.label}</p>
+                    <p className="text-xl sm:text-2xl font-bold">{s.val}</p>
                   </div>
                 </div>
               </CardContent>
@@ -579,7 +581,7 @@ export const ProductManagement = () => {
 
       {/* Main Content */}
       <Card>
-        <CardHeader className="flex flex-col sm:flex-row justify-between gap-4 space-y-0 pb-4">
+        <CardHeader className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 space-y-0 p-4 sm:p-6 pb-4 sm:pb-4">
           {loading ? (
             // Skeleton for header
             <>
@@ -596,10 +598,10 @@ export const ProductManagement = () => {
           ) : (
             <>
               <div>
-                <CardTitle>Product Inventory</CardTitle>
+                <CardTitle className="text-xl sm:text-2xl">Product Inventory</CardTitle>
                 <CardDescription>Manage your catalog, prices, and stock levels</CardDescription>
               </div>
-              <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-wrap gap-2">
                 <div className="flex gap-2 w-full sm:w-[250px]">
                   <div className="relative flex-1">
                     <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -616,7 +618,7 @@ export const ProductManagement = () => {
                   </Button>
                 </div>
                 <Select value={filterCategory} onValueChange={setFilterCategory}>
-                  <SelectTrigger className="w-full sm:w-[180px]">
+                  <SelectTrigger className="flex-1 min-w-0 sm:flex-none sm:w-[180px]">
                     <Filter className="h-4 w-4 mr-2" />
                     <SelectValue placeholder="Category" />
                   </SelectTrigger>
@@ -642,7 +644,7 @@ export const ProductManagement = () => {
                 <Button onClick={handleExport} variant="outline" title="Export to CSV" className="px-3" disabled={exporting}>
                   {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                 </Button>
-                <Button onClick={handleOpenAdd}>
+                <Button onClick={handleOpenAdd} className="w-full sm:w-auto">
                   <Plus className="h-4 w-4 mr-2" /> Add Product
                 </Button>
               </div>
@@ -651,7 +653,7 @@ export const ProductManagement = () => {
         </CardHeader>
         <CardContent>
           {/* Styles for sticky columns and scrollbar hiding */}
-          <style jsx>{`
+          <style>{`
   .product-table-container {
     position: relative;
     overflow-x: auto;
@@ -739,6 +741,16 @@ export const ProductManagement = () => {
     width: 1px;
     background: hsl(var(--border));
   }
+
+  /* Phones: only the image column stays pinned, so the rest of the row has room to scroll */
+  @media (max-width: 639px) {
+    .sticky-col-2 {
+      position: static;
+    }
+    .sticky-col-2::after {
+      display: none;
+    }
+  }
 `}</style>
 
           <div className="product-table-container">
@@ -773,7 +785,7 @@ export const ProductManagement = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredProducts.map((product, index) => {
+                  filteredProducts.map((product) => {
                     const img = getImageUrl(Object.values(product.colorsAndImages || {})[0]?.[0]?.url);
                     const stock = typeof product.stock === 'object'
                       ? Object.values(product.stock || {}).reduce((a, b) => a + Number(b), 0)
@@ -926,21 +938,21 @@ export const ProductManagement = () => {
 
           {/* Pagination */}
           {totalPages > 0 && (
-            <div className="flex items-center justify-between mt-6">
-              <div className="text-sm text-muted-foreground">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-6">
+              <div className="text-sm text-muted-foreground text-center sm:text-left">
                 Showing {pageSize === "all" ? 1 : Math.min((currentPage - 1) * pageSize + 1, pagination.totalItems || 0)} to{" "}
                 {pageSize === "all" ? (pagination.totalItems || filteredProducts.length) : Math.min(currentPage * pageSize, pagination.totalItems || filteredProducts.length)} of{" "}
                 {pagination.totalItems || filteredProducts.length} products
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="flex items-center gap-1 sm:gap-2">
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => handlePageChange(currentPage - 1)}
                   disabled={currentPage === 1}
                 >
-                  <ChevronLeft className="h-4 w-4 mr-1" />
-                  Previous
+                  <ChevronLeft className="h-4 w-4 sm:mr-1" />
+                  <span className="hidden sm:inline">Previous</span>
                 </Button>
 
                 <div className="flex items-center gap-1">
@@ -976,8 +988,8 @@ export const ProductManagement = () => {
                   onClick={() => handlePageChange(currentPage + 1)}
                   disabled={currentPage === totalPages}
                 >
-                  Next
-                  <ChevronRight className="h-4 w-4 ml-1" />
+                  <span className="hidden sm:inline">Next</span>
+                  <ChevronRight className="h-4 w-4 sm:ml-1" />
                 </Button>
               </div>
             </div>
@@ -992,15 +1004,15 @@ export const ProductManagement = () => {
           onPointerDownOutside={(e) => e.preventDefault()}
           onInteractOutside={(e) => e.preventDefault()}
         >
-          <DialogHeader className="px-6 py-4 border-b">
+          <DialogHeader className="px-4 sm:px-6 py-4 pr-10 border-b">
             <DialogTitle>{isEditing ? "Edit Product" : "Add New Product"}</DialogTitle>
             <DialogDescription>Fill in the details below to {isEditing ? "update" : "create"} a product.</DialogDescription>
           </DialogHeader>
 
           <div className="flex-1 overflow-y-auto">
-            <div className="p-6">
+            <div className="p-4 sm:p-6">
               <Tabs defaultValue="basic" className="w-full">
-                <TabsList className="grid w-full grid-cols-4 mb-6">
+                <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto gap-1 mb-4 sm:mb-6">
                   <TabsTrigger value="basic">Basic Info</TabsTrigger>
                   <TabsTrigger value="pricing">Pricing</TabsTrigger>
                   <TabsTrigger value="images">Images & Colors</TabsTrigger>
@@ -1009,7 +1021,7 @@ export const ProductManagement = () => {
 
                 {/* BASIC INFO TAB */}
                 <TabsContent value="basic" className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label>Product Name *</Label>
                       <Input required value={form.name} onChange={e => { setForm({ ...form, name: e.target.value }); setFormErrors({ ...formErrors, name: "" }); }} placeholder="e.g. Cotton T-Shirt" />
@@ -1118,7 +1130,7 @@ export const ProductManagement = () => {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4 pt-4">
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-4 pt-4">
                     <div className="flex items-center gap-2">
                       <Switch checked={form.isActive} onCheckedChange={c => setForm({ ...form, isActive: c })} />
                       <Label>Active Product</Label>
@@ -1158,7 +1170,7 @@ export const ProductManagement = () => {
                   </div>
                   <div className="bg-muted/50 p-4 rounded-lg mt-4">
                     <h4 className="font-semibold mb-2 flex items-center gap-2"><Tag className="h-4 w-4" /> Pricing Summary</h4>
-                    <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm">
                       <div className="flex justify-between"><span>Base Price:</span> <span className="font-mono">₹{form.price || 0}</span></div>
                       <div className="flex justify-between"><span>Selling Price:</span> <span className="font-mono text-green-600">₹{form.discountPrice || 0}</span></div>
                       <div className="flex justify-between border-t pt-1 font-bold"><span>Final Display:</span> <span>₹{form.discountPrice || form.price || 0}</span></div>
@@ -1168,7 +1180,7 @@ export const ProductManagement = () => {
 
                 {/* IMAGES TAB */}
                 <TabsContent value="images" className="space-y-6">
-                  <div className="flex justify-between items-center bg-muted/30 p-3 rounded-lg border">
+                  <div className="flex flex-wrap gap-2 justify-between items-center bg-muted/30 p-3 rounded-lg border">
                     <div>
                       <h4 className="font-semibold">Color Variants</h4>
                       <p className="text-xs text-muted-foreground">Manage colors, stock, and images</p>
@@ -1180,14 +1192,14 @@ export const ProductManagement = () => {
                   </div>
 
                   {colorsList.map((color, idx) => (
-                    <div key={idx} className="border rounded-xl p-4 space-y-4 relative bg-card">
+                    <div key={idx} className="border rounded-xl p-3 sm:p-4 pt-10 sm:pt-4 space-y-4 relative bg-card">
                       <Button variant="ghost" size="icon" className="absolute top-2 right-2 text-destructive hover:bg-destructive/10" onClick={() => {
                         const newColors = [...colorsList];
                         newColors.splice(idx, 1);
                         setColorsList(newColors);
                       }}><Trash2 className="h-4 w-4" /></Button>
 
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:pr-10">
                         <div className="space-y-2">
                           <Label>Color Name *</Label>
                           <Input required value={color.name} onChange={e => {
@@ -1216,7 +1228,7 @@ export const ProductManagement = () => {
                           {color.existingImages?.map((img, iIdx) => (
                             <div key={`exist-${iIdx}`} className="relative h-20 w-20 rounded-md border overflow-hidden group">
                               <img src={getImageUrl(img.url)} className="h-full w-full object-cover" />
-                              <button className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity"
+                              <button className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-black/30 flex items-center justify-center text-white transition-opacity"
                                 onClick={() => {
                                   const newColors = [...colorsList];
                                   newColors[idx].existingImages.splice(iIdx, 1);
@@ -1229,7 +1241,7 @@ export const ProductManagement = () => {
                           {color.files?.map((file, fIdx) => (
                             <div key={`new-${fIdx}`} className="relative h-20 w-20 rounded-md border overflow-hidden group">
                               <img src={URL.createObjectURL(file)} className="h-full w-full object-cover" />
-                              <button className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity"
+                              <button className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-black/30 flex items-center justify-center text-white transition-opacity"
                                 onClick={() => removeFile(idx, fIdx)}>
                                 <Trash2 className="h-4 w-4" />
                               </button>
@@ -1277,7 +1289,7 @@ export const ProductManagement = () => {
           </div>
 
           {isSubmitting && uploadProgress > 0 && (
-            <div className="px-6 py-2 bg-muted/30 border-t">
+            <div className="px-4 sm:px-6 py-2 bg-muted/30 border-t">
               <div className="flex justify-between text-xs mb-1">
                 <span>Uploading images...</span>
                 <span>{uploadProgress}%</span>
@@ -1291,7 +1303,7 @@ export const ProductManagement = () => {
             </div>
           )}
 
-          <DialogFooter className="border-t p-4">
+          <DialogFooter className="border-t p-4 gap-2 sm:gap-0">
             <Button variant="outline" onClick={() => setIsDialogOpen(false)} disabled={isSubmitting}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={isSubmitting}>
               {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}

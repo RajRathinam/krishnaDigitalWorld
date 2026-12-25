@@ -1,0 +1,40 @@
+# EAS Build upload filter. eas-cli reads .easignore ONLY at the git root (this folder),
+# and when it exists the .gitignore files are NOT used for the upload — so secrets are listed here again.
+
+# Only mobile-app is built on EAS; the web apps and backend stay home
+/admin/
+/frontend/
+/backend/
+/docs/
+/.github/
+/.claude/
+/docker-compose.yml
+
+# Dependencies / generated native + build output (EAS installs and prebuilds itself)
+node_modules/
+mobile-app/android/
+mobile-app/ios/
+mobile-app/.expo/
+mobile-app/.kotlin/
+mobile-app/dist/
+mobile-app/web-build/
+mobile-app/expo-env.d.ts
+*.apk
+*.aab
+*.tsbuildinfo
+.metro-health-check*
+
+# Secrets (SEC-021): EAS gets EXPO_PUBLIC_API_URL from eas.json, never from .env
+.env
+.env.*
+!.env.example
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# Logs
+*.log
+npm-debug.*

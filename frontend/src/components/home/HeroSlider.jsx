@@ -1,204 +1,264 @@
 /**
- * HeroSlider — Split dual-banner hero
+ * HeroSlider — bento hero.
  *
- * Shows two banners side-by-side (desktop) and stacked (mobile).
- * Pages through slides two at a time, with autoplay, dots and arrow nav.
+ * Left: full-bleed banner carousel (admin hero slides, 2:1 artwork with the
+ * copy usually baked into the image). Right: two live tiles — today's deals
+ * with a midnight countdown, and new arrivals — each showing a real product.
  */
 
-import { useState, useEffect, useCallback, useRef } from "react";
-import { ChevronLeft, ChevronRight, ArrowRight } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { ArrowRight, ChevronLeft, ChevronRight, Clock, Sparkles } from "lucide-react";
 import { heroSliderApi } from "@/services/api";
-import { getImageUrl } from "@/lib/utils";
+import { cn, getImageUrl } from "@/lib/utils";
+import { useHomeProducts, firstProductImage } from "./useHomeData";
+import { useMidnightCountdown, pad2 } from "./useCountdown";
 
-const AUTO_PLAY_INTERVAL = 6000;
-const PAUSE_RESUME_DELAY = 10000;
+const AUTO_PLAY_MS = 5500;
 
 const DEFAULT_SLIDES = [
-  {
-    id: "def-1",
-    title: "Transform Your Living Space",
-    subtitle: "Premium furniture & home decor at unbeatable prices",
-    cta: "Shop Now",
-    ctaLink: "/products?category=furniture",
-    image: "/hero-slider/sk_Furiture.png",
-    accent: "UP TO 35% OFF",
-    isDefault: true,
-  },
-  {
-    id: "def-2",
-    title: "Smart Kitchen Essentials",
-    subtitle: "Modern appliances for the contemporary home chef",
-    cta: "Shop Now",
-    ctaLink: "/products?category=kitchen",
-    image: "/hero-slider/sk_Electronics.png",
-    accent: "UP TO 40% OFF",
-    isDefault: true,
-  },
-  {
-    id: "def-3",
-    title: "Summer Cooling Solutions",
-    subtitle: "Beat the heat with energy-efficient ACs & coolers",
-    cta: "Shop Now",
-    ctaLink: "/products?category=home-appliances",
-    image: "/hero-slider/sk_Furiture.png",
-    accent: "Starting ₹15,999",
-    isDefault: true,
-  },
+  { id: "def-1", image: "/hero-slider/sk_home_appliances.png", ctaLink: "/products", title: "" },
+  { id: "def-2", image: "/hero-slider/sk_Electronics.png", ctaLink: "/products", title: "" },
+  { id: "def-3", image: "/hero-slider/sk_Furiture.png", ctaLink: "/products", title: "" },
 ];
 
-function BannerCard({ slide, hiddenOnMobile = false }) {
+const slideSrc = (s) => (s.image?.startsWith("/hero-slider/") ? s.image : getImageUrl(s.image));
+
+/* ── Banner carousel ─────────────────────────────────────────────────────── */
+function BannerCarousel() {
+  const [slides, setSlides] = useState(null);
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const touchX = useRef(null);
+
+  useEffect(() => {
+    let alive = true;
+    heroSliderApi
+      .getSliders()
+      .then((res) => alive && setSlides(res?.success && res.data?.length ? res.data : DEFAULT_SLIDES))
+      .catch(() => alive && setSlides(DEFAULT_SLIDES));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const total = slides?.length ?? 0;
+  const go = useCallback((i) => total && setIndex(((i % total) + total) % total), [total]);
+
+  useEffect(() => {
+    if (paused || total < 2) return;
+    const id = setTimeout(() => go(index + 1), AUTO_PLAY_MS);
+    return () => clearTimeout(id);
+  }, [index, paused, total, go]);
+
+  if (!slides) {
+    return <div className="w-full aspect-[2/1] rounded-2xl bg-muted animate-pulse" />;
+  }
+
+  const onTouchStart = (e) => (touchX.current = e.touches[0].clientX);
+  const onTouchEnd = (e) => {
+    if (touchX.current == null) return;
+    const dx = e.changedTouches[0].clientX - touchX.current;
+    if (Math.abs(dx) > 40) go(index + (dx < 0 ? 1 : -1));
+    touchX.current = null;
+  };
+
   return (
-    <Link
-      to={slide.ctaLink || "#"}
-      className={`group relative flex-1 min-w-0 rounded-2xl overflow-hidden ${hiddenOnMobile ? "hidden sm:block" : ""}`}
-      style={{ height: "clamp(220px, 32vw, 400px)" }}
-      aria-label={slide.title}
+    <div
+      className="group relative w-full aspect-[2/1] rounded-2xl overflow-hidden bg-muted shadow-sm"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      aria-roledescription="carousel"
+    >
+      {slides.map((s, i) => {
+        const active = i === index;
+        const hasCopy = Boolean(s.title?.trim());
+        return (
+          <Link
+            key={s.id ?? i}
+            to={s.ctaLink || "/products"}
+            tabIndex={active ? 0 : -1}
+            aria-hidden={!active}
+            aria-label={s.title || `Banner ${i + 1}`}
+            className={cn(
+              "absolute inset-0 transition-[opacity,transform] duration-700 ease-out",
+              active ? "opacity-100 scale-100 z-10" : "opacity-0 scale-[1.03] z-0 pointer-events-none"
+            )}
+          >
+            <img
+              src={slideSrc(s)}
+              alt={s.title || ""}
+              loading={i === 0 ? "eager" : "lazy"}
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+            {hasCopy && (
+              <>
+                <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-transparent" />
+                <div className="absolute inset-y-0 left-0 flex flex-col justify-center p-5 sm:p-8 md:p-12 max-w-[70%] md:max-w-[55%]">
+                  {s.accent && (
+                    <span className="self-start mb-2 md:mb-3 rounded-full bg-accent px-3 py-1 text-[10px] md:text-xs font-bold uppercase tracking-wider text-accent-foreground">
+                      {s.accent}
+                    </span>
+                  )}
+                  <h2 className="font-heading text-xl sm:text-3xl md:text-5xl font-bold leading-[1.05] text-white">
+                    {s.title}
+                  </h2>
+                  {s.subtitle && (
+                    <p className="hidden sm:block mt-2 md:mt-3 text-sm md:text-base text-white/80">{s.subtitle}</p>
+                  )}
+                  {s.cta && (
+                    <span className="mt-3 md:mt-6 self-start inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 md:px-6 md:py-3 text-xs md:text-sm font-semibold text-primary">
+                      {s.cta} <ArrowRight className="w-4 h-4" />
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+          </Link>
+        );
+      })}
+
+      {total > 1 && (
+        <>
+          <button
+            type="button"
+            onClick={() => go(index - 1)}
+            aria-label="Previous banner"
+            className="hidden md:flex absolute left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 items-center justify-center rounded-full bg-white/90 text-primary shadow-md opacity-0 group-hover:opacity-100 transition-opacity hover:bg-white"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => go(index + 1)}
+            aria-label="Next banner"
+            className="hidden md:flex absolute right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 items-center justify-center rounded-full bg-white/90 text-primary shadow-md opacity-0 group-hover:opacity-100 transition-opacity hover:bg-white"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+
+          <div className="absolute bottom-2.5 md:bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full bg-black/25 backdrop-blur-sm px-2.5 py-1.5">
+            {slides.map((_, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => go(i)}
+                aria-label={`Go to banner ${i + 1}`}
+                aria-current={i === index}
+                className={cn(
+                  "h-1.5 rounded-full transition-all duration-300",
+                  i === index ? "w-6 bg-accent" : "w-1.5 bg-white/70 hover:bg-white"
+                )}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── Side tiles ──────────────────────────────────────────────────────────── */
+function TileImage({ product, className }) {
+  const src = firstProductImage(product);
+  if (!src) return null;
+  return (
+    <div
+      className={cn(
+        "absolute right-3 bottom-3 md:right-4 md:bottom-4 w-[42%] max-w-[150px] aspect-square rounded-xl bg-white p-2 shadow-lg",
+        "transition-transform duration-500 group-hover:-translate-y-1 group-hover:rotate-[-2deg]",
+        className
+      )}
     >
       <img
-        src={slide.isDefault ? slide.image : getImageUrl(slide.image)}
-        alt={slide.title}
-        className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+        src={getImageUrl(src)}
+        alt=""
+        loading="lazy"
+        className="w-full h-full object-contain"
+        onError={(e) => (e.currentTarget.parentElement.style.display = "none")}
       />
-      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
+    </div>
+  );
+}
 
-      {slide.accent && (
-        <div className="absolute top-4 right-4 sm:top-5 sm:right-5 z-10">
-          <div className="flex flex-col items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/95 shadow-lg text-center leading-none">
-            <span className="text-[9px] sm:text-[10px] font-bold text-foreground/70 uppercase">Up to</span>
-            <span className="text-sm sm:text-lg font-black text-accent-foreground" style={{ color: "hsl(45,100%,38%)" }}>
-              {slide.accent.replace(/up to/i, "").trim()}
-            </span>
-          </div>
-        </div>
-      )}
+function DealTile() {
+  const { items } = useHomeProducts("deals");
+  const { hours, minutes, seconds } = useMidnightCountdown();
+  const maxOff = items.reduce((m, p) => Math.max(m, Math.round(Number(p.discountPercentage) || 0)), 0);
 
-      <div className="absolute bottom-0 left-0 right-0 z-10 p-4 sm:p-6">
-        <h3 className="text-lg sm:text-2xl md:text-3xl font-black text-white leading-tight mb-1.5 sm:mb-2"
-          style={{ textShadow: "0 2px 16px rgba(0,0,0,0.5)" }}>
-          {slide.title}
-        </h3>
-        {slide.subtitle && (
-          <p className="hidden sm:block text-xs sm:text-sm text-white/85 mb-3 sm:mb-4 max-w-xs">
-            {slide.subtitle}
-          </p>
+  return (
+    <Link
+      to="/deals"
+      className="group relative flex flex-col overflow-hidden rounded-2xl bg-primary p-4 md:p-5 text-primary-foreground min-h-[170px] lg:min-h-0"
+    >
+      <div
+        className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-accent/20 blur-2xl"
+        aria-hidden="true"
+      />
+      <p className="relative flex items-center gap-1.5 text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">
+        <Clock className="w-3.5 h-3.5" /> Deal of the day
+      </p>
+      <h3 className="relative mt-1 font-heading text-lg md:text-2xl font-bold leading-tight">
+        {maxOff > 0 ? (
+          <>
+            Up to <span className="text-accent">{maxOff}% off</span>
+          </>
+        ) : (
+          "Today's Deals"
         )}
-        {slide.cta && (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-5 sm:py-2.5 rounded-full font-bold text-black text-xs sm:text-sm shadow-lg group-hover:gap-2.5 transition-all"
-            style={{ background: "hsl(45,100%,52%)" }}>
-            {slide.cta}
-            <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+      </h3>
+      <div className="relative mt-2 md:mt-3 flex items-center gap-1 font-heading tabular-nums" aria-label="Time left today">
+        {[hours, minutes, seconds].map((v, i) => (
+          <span key={i} className="flex items-center gap-1">
+            <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-sm md:text-base font-semibold">{pad2(v)}</span>
+            {i < 2 && <span className="text-white/40">:</span>}
           </span>
-        )}
+        ))}
       </div>
+      <span className="relative mt-auto pt-3 inline-flex items-center gap-1 text-xs md:text-sm font-semibold text-white/90 group-hover:text-accent transition-colors">
+        Shop deals <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+      </span>
+      <TileImage product={items[0]} className="hidden sm:block" />
     </Link>
   );
 }
 
-export function HeroSlider() {
-  const [slides, setSlides] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [current, setCurrent] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
-  const timerRef = useRef(null);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await heroSliderApi.getSliders();
-        setSlides(res.success && res.data.length > 0 ? res.data : DEFAULT_SLIDES);
-      } catch {
-        setSlides(DEFAULT_SLIDES);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
-
-  const total = slides.length;
-
-  const goTo = useCallback((i) => {
-    setCurrent((((i % total) + total) % total));
-  }, [total]);
-
-  const nextSlide = useCallback(() => goTo(current + 1), [current, goTo]);
-  const prevSlide = useCallback(() => goTo(current - 1), [current, goTo]);
-
-  const handleManualNav = (fn) => {
-    fn();
-    setIsPlaying(false);
-    setTimeout(() => setIsPlaying(true), PAUSE_RESUME_DELAY);
-  };
-
-  // Autoplay
-  useEffect(() => {
-    if (!isPlaying || total <= 1) return;
-    timerRef.current = setTimeout(() => {
-      setCurrent((c) => (c + 1) % total);
-    }, AUTO_PLAY_INTERVAL);
-    return () => clearTimeout(timerRef.current);
-  }, [isPlaying, current, total]);
-
-  if (loading) {
-    return (
-      <section className="p-3 sm:p-6 lg:px-5">
-        <div className="flex gap-3 sm:gap-5">
-          <div className="flex-1 rounded-2xl h-[220px] sm:h-[350px] bg-gray-100 animate-pulse" />
-          <div className="flex-1 rounded-2xl h-[220px] sm:h-[350px] bg-gray-100 animate-pulse hidden sm:block" />
-        </div>
-      </section>
-    );
-  }
-
-  if (!slides.length) return null;
-
-  const secondSlide = total > 1 ? slides[(current + 1) % total] : null;
+function NewArrivalsTile() {
+  const { items } = useHomeProducts("newArrivals");
 
   return (
-    <section
-      className="p-3 sm:p-5 lg:px-5"
-      onMouseEnter={() => setIsPlaying(false)}
-      onMouseLeave={() => setIsPlaying(true)}
+    <Link
+      to="/new-arrivals"
+      className="group relative flex flex-col overflow-hidden rounded-2xl bg-accent p-4 md:p-5 text-accent-foreground min-h-[170px] lg:min-h-0"
     >
-      <div className="relative">
-        <div className="flex flex-row gap-3 sm:gap-5">
-          <BannerCard key={slides[current].id} slide={slides[current]} />
-          {secondSlide && <BannerCard key={secondSlide.id} slide={secondSlide} hiddenOnMobile />}
+      <div className="absolute -left-8 -bottom-12 w-40 h-40 rounded-full bg-white/30 blur-2xl" aria-hidden="true" />
+      <p className="relative flex items-center gap-1.5 text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.16em] text-primary/70">
+        <Sparkles className="w-3.5 h-3.5" /> Just landed
+      </p>
+      <h3 className="relative mt-1 font-heading text-lg md:text-2xl font-bold leading-tight">New Arrivals</h3>
+      <p className="relative mt-1 text-xs md:text-sm text-primary/70 max-w-[55%] hidden sm:block">
+        The latest additions to our store
+      </p>
+      <span className="relative mt-auto pt-3 inline-flex items-center gap-1 text-xs md:text-sm font-semibold">
+        Explore <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+      </span>
+      <TileImage product={items[0]} className="hidden sm:block" />
+    </Link>
+  );
+}
+
+/* ── Hero ────────────────────────────────────────────────────────────────── */
+export function HeroSlider() {
+  return (
+    <section className="container pt-3 md:pt-6">
+      <div className="grid gap-3 md:gap-4 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_380px]">
+        <BannerCarousel />
+        <div className="grid grid-cols-2 lg:grid-cols-1 lg:grid-rows-2 gap-3 md:gap-4">
+          <DealTile />
+          <NewArrivalsTile />
         </div>
-
-        {total > 1 && (
-          <>
-            <button
-              onClick={() => handleManualNav(prevSlide)}
-              className="hidden md:flex absolute -left-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 items-center justify-center rounded-full bg-white shadow-lg hover:scale-110 transition-transform"
-              aria-label="Previous banner"
-            >
-              <ChevronLeft className="w-5 h-5 text-foreground" />
-            </button>
-            <button
-              onClick={() => handleManualNav(nextSlide)}
-              className="hidden md:flex absolute -right-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 items-center justify-center rounded-full bg-white shadow-lg hover:scale-110 transition-transform"
-              aria-label="Next banner"
-            >
-              <ChevronRight className="w-5 h-5 text-foreground" />
-            </button>
-
-            <div className="flex items-center justify-center gap-1.5 mt-4">
-              {slides.map((_, i) => (
-                <button
-                  key={i}
-                  onClick={() => handleManualNav(() => goTo(i))}
-                  aria-label={`Banner ${i + 1}`}
-                  className="h-1.5 rounded-full transition-all duration-300"
-                  style={{
-                    width: i === current ? 22 : 6,
-                    background: i === current ? "hsl(45,100%,52%)" : "rgba(0,0,0,0.15)",
-                  }}
-                />
-              ))}
-            </div>
-          </>
-        )}
       </div>
     </section>
   );

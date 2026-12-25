@@ -97,7 +97,7 @@ export default function AdminLogin() {
 
   // ── Layout ─────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen flex items-center justify-center bg-muted/20 px-4">
+    <div className="min-h-screen flex items-center justify-center px-4 bg-[radial-gradient(ellipse_at_top,_hsl(243_75%_59%/0.18),_transparent_60%),linear-gradient(to_bottom,_hsl(228_45%_12%),_hsl(228_40%_18%))]">
       <div className="w-full max-w-[440px] bg-card rounded-2xl shadow-xl border border-border overflow-hidden bg-gradient-to-br from-background via-background to-primary/5">
         <AnimatePresence mode="wait">
 

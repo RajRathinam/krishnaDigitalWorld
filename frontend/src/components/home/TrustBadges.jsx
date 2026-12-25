@@ -1,121 +1,42 @@
 /**
- * TrustBadges Component
- * 
- * Displays trust indicators, guarantees, and service highlights.
- * Builds customer confidence with social proof elements.
- * 
- * Features:
- * - Service badges (delivery, warranty, support, etc.)
- * - Icon-based design
- * - Hover effects
- * - Responsive grid
- * - Color-coded categories
- * 
- * @component
- * @returns {JSX.Element} Trust badges component
+ * TrustBadges — slim service strip under the hero.
+ * Scrolls sideways on small screens, sits in one row on desktop.
  */
 
-import { Truck, Shield, Headphones, Star, CreditCard, Award } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Truck, ShieldCheck, Award, CreditCard, Headphones } from "lucide-react";
 
-// Trust badge data
-const badges = [
-    {
-        icon: Truck,
-        title: "Free Delivery",
-        description: "On all orders",
-        color: "from-blue-500 to-cyan-400",
-        href: "/shipping-policy",
-    },
-    {
-        icon: Shield,
-        title: "Genuine Products",
-        description: "100% Authentic",
-        color: "from-green-500 to-emerald-400",
-        href: "/our-promise",
-    },
-    {
-        icon: Star,
-        title: "Quality Products",
-        description: "Premium quality assured",
-        color: "from-orange-500 to-amber-400",
-        href: "/our-promise",
-    },
-    {
-        icon: CreditCard,
-        title: "Secure Payment",
-        description: "Multiple options",
-        color: "from-purple-500 to-violet-400",
-        href: "/help-support",
-    },
-    {
-        icon: Headphones,
-        title: "24/7 Support",
-        description: "Dedicated helpline",
-        color: "from-pink-500 to-rose-400",
-        href: "/contact",
-    },
-    {
-        icon: Award,
-        title: "Brand Warranty",
-        description: "Manufacturer warranty",
-        color: "from-accent to-yellow-400",
-        href: "/warranty-info",
-    },
+const BADGES = [
+  { icon: Truck, title: "Free Delivery", text: "On all orders", to: "/shipping-policy" },
+  { icon: ShieldCheck, title: "100% Genuine", text: "Authentic products", to: "/our-promise" },
+  { icon: Award, title: "Brand Warranty", text: "Manufacturer backed", to: "/warranty-info" },
+  { icon: CreditCard, title: "Secure Payment", text: "Multiple options", to: "/help-support" },
+  { icon: Headphones, title: "Dedicated Support", text: "We're here to help", to: "/contact" },
 ];
 
 export function TrustBadges() {
-    return (
-        <section className="container mt-4 px-4 sm:px-6 lg:px-8">
-            <div className="bg-card rounded-xl p-6 shadow-soft border border-border/50 relative overflow-hidden">
-                {/* Subtle gradient overlay */}
-                <div className="absolute inset-0 bg-gradient-to-r from-accent/5 via-transparent to-yellow-400/5 pointer-events-none" />
-                
-                {/* Badges Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-6 relative">
-                    {badges.map((badge, index) => {
-                        const IconComponent = badge.icon;
-                        const BadgeContent = (
-                            <div 
-                                className="flex flex-col items-center text-center group cursor-pointer"
-                                style={{ animationDelay: `${index * 50}ms` }}
-                            >
-                                {/* Icon */}
-                                <div 
-                                    className={`w-12 h-12 bg-gradient-to-br ${badge.color} rounded-full flex items-center justify-center mb-2 shadow-md group-hover:shadow-lg group-hover:scale-110 transition-all duration-300`}
-                                >
-                                    <IconComponent className="w-6 h-6 text-white" />
-                                </div>
-                                
-                                {/* Title */}
-                                <h3 className="font-medium text-foreground text-sm group-hover:text-accent transition-colors mb-1">
-                                    {badge.title}
-                                </h3>
-                                
-                                {/* Description */}
-                                <p className="text-xs text-muted-foreground">
-                                    {badge.description}
-                                </p>
-                            </div>
-                        );
-
-                        // Render as link if href provided, otherwise as div
-                        return badge.href ? (
-                            <a
-                                key={badge.title}
-                                href={badge.href}
-                                className="no-underline"
-                                aria-label={`${badge.title} - ${badge.description}`}
-                            >
-                                {BadgeContent}
-                            </a>
-                        ) : (
-                            <div key={badge.title}>
-                                {BadgeContent}
-                            </div>
-                        );
-                    })}
-                </div>
-            </div>
-        </section>
-    );
+  return (
+    <section className="container pt-3 md:pt-4">
+      <div className="rounded-2xl border border-border bg-card">
+        <ul className="flex overflow-x-auto scrollbar-hide divide-x divide-border lg:grid lg:grid-cols-5">
+          {BADGES.map(({ icon: Icon, title, text, to }) => (
+            <li key={title} className="shrink-0 min-w-[180px] lg:min-w-0">
+              <Link
+                to={to}
+                className="group flex items-center gap-3 px-4 py-3.5 md:px-5 md:py-4 h-full hover:bg-secondary/60 transition-colors first:rounded-l-2xl"
+              >
+                <span className="flex w-10 h-10 shrink-0 items-center justify-center rounded-full bg-accent/15 text-primary transition-colors group-hover:bg-accent">
+                  <Icon className="w-5 h-5" strokeWidth={1.8} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-foreground leading-tight">{title}</span>
+                  <span className="block text-xs text-muted-foreground mt-0.5">{text}</span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
 }

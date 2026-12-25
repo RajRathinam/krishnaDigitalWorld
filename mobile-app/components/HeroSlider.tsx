@@ -317,7 +317,7 @@ const styles = StyleSheet.create({
         // We simulate with opacity overlay below
     },
     vignetteLeft: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
     pill: {
         position: 'absolute',

@@ -29,7 +29,12 @@ const OfflineGiftClaim = sequelize.define('OfflineGiftClaim', {
   }
 }, {
   tableName: 'offline_gift_claims',
-  timestamps: true
+  timestamps: true,
+  // PERF-008: indexes for the frequent filters and sorts (the same ones scripts/db008_add_indexes.js adds to an existing database)
+  indexes: [
+    { name: 'idx_claims_user_created', fields: ['user_id', 'created_at'] },
+    { name: 'idx_claims_created', fields: ['created_at'] }
+  ]
 });
 
 export default OfflineGiftClaim;
